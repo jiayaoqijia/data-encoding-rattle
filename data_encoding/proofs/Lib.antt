@@ -1,0 +1,490 @@
+-- Copyright 2026 The data-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Steps
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_powers
+from native.List use elements, lengths
+from Rattle.data_encoding.crate.needs use impl-Encoding-new-symbols-preserved-goal
+from Rattle.data_encoding.crate.proofs.Steps use canon-stays, digit-lt, got, got-any, got-at
+from Rattle.data_encoding.specs use at, chars, dec, gen, nblocks, nsym, pick, shift, symbol
+from Rattle.data_encoding.crate.proofs.Steps use below-utf8, encode-below, nsym-le, rep-snoc, take-gen
+from Rattle.data_encoding.crate.needs use impl-Encoding-encode-from_utf8_unchecked-requires-goal
+from Rattle.data_encoding.crate.needs use
+    impl-Encoding-decode-returns-else-size-gt0-goal, impl-Encoding-decode-returns-in-Err-2-goal
+from Rattle.data_encoding.crate.needs use
+    impl-Encoding-part-overflow_add-result-goal, impl-Encoding-part-blocks-init-goal, impl-Encoding-part-bytes-init-goal, impl-Encoding-part-bytes-preserved-goal, impl-Encoding-part-blocks-preserved-goal
+from Rattle.data_encoding.crate.needs use
+    impl-Encoding-first_bad-returns-then-values-base-goal, impl-Encoding-first_bad-scan-preserved-goal, impl-Encoding-yblock-digits-preserved-goal, impl-Encoding-pads-back-preserved-goal, impl-Encoding-pads-returns-goal
+from native.List use lengths, replicate
+from RattleGenerated.Prelude use min, take
+from Rattle.data_encoding.crate.proofs.Steps use pre-gen-next
+from native.List use get_or-eq_default
+from native.Nat use pow-suc
+from RattleGenerated.Prelude use ◌^◌, ◌*◌, ◌+◌
+from std.List use append-nil, append_assoc
+from RattleGenerated.Prelude use cond, ltb, ◌-◌, ◌++◌, [], ◌∷◌, ◌%◌, ◌/◌, Option, Some, None, Ok, Err, Bool
+from Rattle.data_encoding.specs use canonical_from, first_bad, pads, value
+from Rattle.data_encoding.crate.proofs.Steps use pads-stop
+from Rattle.data_encoding.crate.proofs.Steps use first-lt, first-none, first-stays
+from Rattle.data_encoding.specs use bytes, decode_len, enc, is_some, nbytes, pad_block, pad_blocks, yblock
+from Rattle.data_encoding.crate.proofs.Steps use decode-pad, not-none, pad-block-err, pad-block-part, pad-next-err, pad-stays, part-err
+from Rattle.data_encoding.specs use part
+from Rattle.data_encoding.types use DecodeKind
+from Rattle.data_encoding.specs use vat
+from native.Bits use two-pow-pos
+from Rattle.data_encoding.crate.needs use
+    impl-Encoding-xblock-digits-preserved-goal, impl-Encoding-write-blocks-init-goal, impl-Encoding-write-syms-init-goal, impl-Encoding-write-syms-preserved-goal, impl-Encoding-write-blocks-preserved-goal, impl-Encoding-write-pads-init-goal, impl-Encoding-write-pads-preserved-goal, impl-Encoding-write-returns-goal
+from RattleGenerated.Prelude use false, true
+from Rattle.data_encoding.crate.needs use impl-Encoding-translate-pairs-preserved-goal
+from Rattle.data_encoding.crate.needs use
+    impl-Encoding-is_canonical-chars-preserved-goal, impl-Encoding-is_canonical-returns-then-v-base-goal,
+    impl-Encoding-is_canonical-returns-then-symbols-c-goal
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, ℕ, length, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌, inl, inr
+from native.List use get_or
+from std.Path use ap, refl, sym, subst, ◌∙◌
+
+pub ruleset default_tactic = (auto, with_elements, with_powers, elements, lengths)
+
+pub impl-Encoding-new-symbols-preserved {𝓁} : impl-Encoding-new-symbols-preserved-goal {𝓁}
+impl-Encoding-new-symbols-preserved known =
+    let inv = known.symbols.invariant in
+    let syms = known.args.symbols.now in
+    let v = known.symbols.v in
+    let lt : v < length syms = omega (known.symbols-test.is, known.len-n.ensures.value) in
+    let e : known.element-symbols.value ≡ get_or syms v 0 = got {l = syms} {i = v} known.element-symbols.is lt in
+    ( omega (known.symbols-test.is, known.v.is)
+    , inv.1
+    , grind (lengths, inv.2)
+    , grind (lengths, inv.3)
+    , λ w lw.
+        let cases : (w ≡ v) ⊎ (w < v) = omega (lw, known.v.is) in
+        elim cases [
+          | inl q ↦ grind (elements, q, e, inv.2, lt)
+          | inr q ↦ grind (elements, inv.4 w q, inv.2, q)
+        ]
+    , let t : known.v.result ≡ suc v = omega (known.v.is) in
+      rw (t, ← e, ← inv.5) refl
+    )
+
+pub impl-Encoding-translate-pairs-preserved {𝓁} : impl-Encoding-translate-pairs-preserved-goal {𝓁}
+impl-Encoding-translate-pairs-preserved known =
+    let inv = known.pairs.invariant in
+    let i = known.pairs.i in
+    let from = known.args.from.now in
+    let to = known.args.to.now in
+    let lt : i < length from = omega (known.pairs-test.is, known.len.ensures.value) in
+    let lt2 : i < length to = omega (lt, known.requires) in
+    let ef : known.element-from.value ≡ get_or from i 0 = got {l = from} {i = i} known.element-from.is lt in
+    let et : known.element-to.value ≡ get_or to i 0 = got {l = to} {i = i} known.element-to.is lt2 in
+    let lt3 : known.element-to.value < length known.pairs.values = omega (known.ranges-to.value, inv.1) in
+    let ev = got-at {l = known.pairs.values} 128 known.element-values.is lt3 in
+    let t : known.i.result ≡ suc i = omega (known.i.is) in
+    ( omega (lt, known.i.is), grind (lengths, inv.1), rw (t, ← ef, ← et, ← inv.2, ← ev) refl )
+
+pub impl-Encoding-is_canonical-chars-preserved {𝓁} : impl-Encoding-is_canonical-chars-preserved-goal {𝓁}
+impl-Encoding-is_canonical-chars-preserved known =
+    let inv = known.chars.invariant in
+    let c = known.chars.c in
+    let S = known.args.self.now in
+    let ev : known.element-self-values.value ≡ get_or S.values c 128 = got-any {l = S.values} {i = c} 128 known.element-self-values.is in
+    let t : known.c.result ≡ suc c = omega (known.c.is) in
+    elim known.if-v-ne128.branch [
+      | inl way ↦
+          let es : way.element-self-symbols.value ≡ get_or S.symbols known.element-self-values.value 0 =
+            got-any {l = S.symbols} {i = known.element-self-values.value} 0 way.element-self-symbols.is in
+          ( omega (known.chars-test.is, known.c.is), inv.1
+          , rw t (grind (inv.1, inv.2, ev, es, way.if-v-ne128.is, way.if-v-base.is, way.if-symbols-c.is)) )
+      | inr way ↦
+          ( omega (known.chars-test.is, known.c.is), inv.1, rw t (grind (inv.2, ev, way.if-v-ne128.is)) )
+    ]
+
+pub impl-Encoding-is_canonical-returns-then-v-base {𝓁} : impl-Encoding-is_canonical-returns-then-v-base-goal {𝓁}
+impl-Encoding-is_canonical-returns-then-v-base known =
+    let inv = known.chars.invariant in
+    let c = known.chars.c in
+    let S = known.args.self.now in
+    let ev : known.element-self-values.value ≡ get_or S.values c 128 = got-any {l = S.values} {i = c} 128 known.element-self-values.is in
+    let step : canonical_from S.bit S.symbols S.values (suc c) ≡ false =
+      grind (inv.1, ev, known.if-v-ne128.is, known.if-v-base.is) in
+    grind (canon-stays S.bit S.symbols S.values (suc c) 256 step (omega (known.chars-test.is)), known.if-not-ctb)
+
+pub impl-Encoding-is_canonical-returns-then-symbols-c {𝓁} : impl-Encoding-is_canonical-returns-then-symbols-c-goal {𝓁}
+impl-Encoding-is_canonical-returns-then-symbols-c known =
+    let inv = known.chars.invariant in
+    let c = known.chars.c in
+    let S = known.args.self.now in
+    let ev : known.element-self-values.value ≡ get_or S.values c 128 = got-any {l = S.values} {i = c} 128 known.element-self-values.is in
+    let es : known.element-self-symbols.value ≡ get_or S.symbols known.element-self-values.value 0 =
+      got-any {l = S.symbols} {i = known.element-self-values.value} 0 known.element-self-symbols.is in
+    let step : canonical_from S.bit S.symbols S.values (suc c) ≡ false =
+      grind (inv.1, inv.2, ev, es, known.if-v-ne128.is, known.if-v-base.is, known.if-symbols-c.is) in
+    grind (canon-stays S.bit S.symbols S.values (suc c) 256 step (omega (known.chars-test.is)), known.if-not-ctb)
+
+pub impl-Encoding-xblock-digits-preserved {𝓁} : impl-Encoding-xblock-digits-preserved-goal {𝓁}
+impl-Encoding-xblock-digits-preserved known =
+    let inv = known.digits.invariant in
+    let i = known.digits.i in
+    let msb = known.args.self.now.msb in
+    let input = known.args.input.now in
+    let e = known.enc-e.result in
+    let pk : known.if-msb.value ≡ pick msb e i =
+      elim known.if-msb.branch [
+        | inl w ↦ grind (w.if-msb.is, w.value-is)
+        | inr w ↦ grind (w.if-msb.is, w.value-is)
+      ] in
+    let byt : (known.if-place-n.byte ≡ at input known.place.result) × (known.if-place-n.byte < 256) =
+      elim known.if-place-n.branch [
+        | inl w ↦
+            ( w.byte-is ∙ got-any {l = input} {i = known.place.result} 0 w.element-input.is
+            , omega (w.byte-is, w.ranges-byte.byte) )
+        | inr w ↦ (w.byte-is ∙ sym (get_or-eq_default input 0 (omega (w.if-place-n.is, inv.2))), omega (w.byte-is))
+      ] in
+    let by = byt.0 in
+    let small = byt.1 in
+    let t : known.i.result ≡ suc i = omega (known.i.is) in
+    let below : known.x.result < 256 ^ suc i =
+      rw (known.x.is, pow-suc 256 i) (digit-lt known.digits.x (256 ^ i) _ 256 inv.3 small) in
+    ( omega (known.digits-test.is, known.i.is), inv.1, inv.2, rw t below
+    , rw (t, known.x.is, inv.4, by, known.place.is, pk) refl )
+
+pub impl-Encoding-write-blocks-init {𝓁} : impl-Encoding-write-blocks-init-goal {𝓁}
+impl-Encoding-write-blocks-init known =
+    grind (append-nil, known.total.is, known.blocks.is, known.enc-e.ensures.value, known.dec-d.ensures.value,
+      known.len-n.ensures.value, known.pow2-base.ensures.value)
+
+pub impl-Encoding-write-syms-init {𝓁} : impl-Encoding-write-syms-init-goal {𝓁}
+impl-Encoding-write-syms-init known =
+    let inv = known.blocks-2.invariant in
+    let k = known.blocks-2.k in
+    let cnt : known.if-total-d.count ≡ cond (ltb (known.total.result - known.dec-d.result * k) known.dec-d.result)
+                (known.total.result - known.dec-d.result * k) known.dec-d.result =
+      elim known.if-total-d.branch [
+        | inl w ↦ grind (w.if-total-d.is, w.count-is)
+        | inr w ↦ grind (w.if-total-d.is, w.count-is)
+      ] in
+    ( omega (known.blocks-test.is), omega, inv.1, inv.2, inv.3, inv.4, inv.5, inv.6, inv.7
+    , known.xblock-x.ensures.value.0, cnt, grind (append-nil, inv.8) )
+
+pub impl-Encoding-write-syms-preserved {𝓁} : impl-Encoding-write-syms-preserved-goal {𝓁}
+impl-Encoding-write-syms-preserved known =
+    let inv = known.syms.invariant in
+    let j = known.syms.j in
+    let k = known.blocks-2.k in
+    let S = known.args.self.now in
+    let input = known.args.input.now in
+    let sh : known.if-msb.s ≡ shift S.msb known.dec-d.result j =
+      elim known.if-msb.branch [
+        | inl w ↦ grind (w.if-msb.is, w.s-is, w.s.is)
+        | inr w ↦ grind (w.if-msb.is, w.s-is)
+      ] in
+    let ev : known.v.result ≡ symbol S.bit S.msb input k j = grind (known.v.is, sh, inv.9, inv.3, inv.4, inv.8) in
+    let es : known.element-self-symbols.value ≡ get_or S.symbols (symbol S.bit S.msb input k j) 0 =
+      got-any {l = S.symbols} 0 known.element-self-symbols.is ∙ ap (λ i. get_or S.symbols i 0) ev in
+    ( inv.0, omega (known.syms-test.is, known.j.is), inv.2, inv.3, inv.4, inv.5, inv.6, inv.7, inv.8, inv.9, inv.10
+    , pre-gen-next (λ j2. get_or S.symbols (symbol S.bit S.msb input k j2) 0)
+        (known.args.out.old ++ chars S.symbols S.bit S.msb input k) known.syms.out known.borrow-push.new
+        known.element-self-symbols.value j known.j.result inv.11 known.push.ensures.value es known.j.is )
+
+pub impl-Encoding-write-blocks-preserved {𝓁} : impl-Encoding-write-blocks-preserved-goal {𝓁}
+impl-Encoding-write-blocks-preserved known =
+    let inv = known.syms.invariant in
+    let k = known.blocks-2.k in
+    let j = known.syms.j in
+    let S = known.args.self.now in
+    let input = known.args.input.now in
+    let jc : j ≡ known.if-total-d.count = omega (known.syms-test.is, inv.1) in
+    let G : ℕ → ℕ = λ j2. get_or S.symbols (symbol S.bit S.msb input k j2) 0 in
+    let mn : min (dec S.bit) (nsym S.bit (length input) - dec S.bit * k) ≡ j =
+      grind (inv.10, inv.3, inv.4, inv.5, inv.6, jc) in
+    let le : j ≤ dec S.bit = grind (inv.10, inv.3, inv.4, jc) in
+    let bc : take (min (dec S.bit) (nsym S.bit (length input) - dec S.bit * k)) (gen G (dec S.bit)) ≡ gen G j =
+      rw mn (take-gen G j (dec S.bit) le) in
+    let t : known.k.result ≡ suc k = omega (known.k.is) in
+    ( omega (known.k.is, inv.0), inv.2, inv.3, inv.4, inv.5, inv.6, inv.7, inv.8
+    , rw (t, inv.11, ← bc) (append_assoc known.args.out.old (chars S.symbols S.bit S.msb input k) _) )
+
+pub impl-Encoding-write-pads-init {𝓁} : impl-Encoding-write-pads-init-goal {𝓁}
+impl-Encoding-write-pads-init known =
+    let inv = known.blocks-2.invariant in
+    let S = known.args.self.now in
+    let w = known.ranges.self-invariant.width in
+    let kb : known.blocks-2.k ≡ known.blocks.result = omega (known.blocks-test.is, inv.0) in
+    let le = nsym-le S.bit (length known.args.input.now) w.0 w.1 in
+    ( omega, grind (le, inv.1, inv.2, inv.4, inv.5, inv.6), inv.2, inv.3, inv.4, inv.5, inv.6
+    , rw (inv.8, kb) (grind (append-nil, lengths)) )
+
+pub impl-Encoding-write-pads-preserved {𝓁} : impl-Encoding-write-pads-preserved-goal {𝓁}
+impl-Encoding-write-pads-preserved known =
+    let inv = known.pads.invariant in
+    let m = known.pads.m in
+    let t : known.m.result - known.total.result ≡ suc (m - known.total.result) = omega (known.m.is, inv.0) in
+    ( omega (known.m.is, inv.0), omega (known.pads-test.is, known.m.is), inv.2, inv.3, inv.4, inv.5, inv.6
+    , rw (known.push-in-Some.ensures.value, inv.7, t, rep-snoc (m - known.total.result) known.in-Some.field-0)
+        (append_assoc (known.args.out.old ++ chars known.args.self.now.symbols known.args.self.now.bit known.args.self.now.msb known.args.input.now known.blocks.result) (replicate (m - known.total.result) known.in-Some.field-0) [ known.in-Some.field-0 ]) )
+
+pub impl-Encoding-write-returns {𝓁} : impl-Encoding-write-returns-goal {𝓁}
+impl-Encoding-write-returns known =
+    let inv = known.blocks-2.invariant in
+    let S = known.args.self.now in
+    let input = known.args.input.now in
+    let kb : known.blocks-2.k ≡ known.blocks.result = omega (known.blocks-test.is, inv.0) in
+    let eB : known.blocks.result ≡ nblocks S.bit (length input) = rw (inv.6, inv.4) refl in
+    let pre = known.args.out.old ++ chars S.symbols S.bit S.msb input (nblocks S.bit (length input)) in
+    elim known.after-match-pad.branch [
+      | inl w ↦
+          let pinv = w.pads.invariant in
+          let eY : w.pads.m - known.total.result ≡ nblocks S.bit (length input) * dec S.bit - nsym S.bit (length input) =
+            grind (w.pads-test.is, pinv.1, pinv.2, pinv.4, pinv.5, pinv.6) in
+          rw (known.end-out, w.out-is, pinv.7, eB, eY, w.in-Some.is)
+            (append_assoc known.args.out.old (chars S.symbols S.bit S.msb input (nblocks S.bit (length input)))
+              (replicate (nblocks S.bit (length input) * dec S.bit - nsym S.bit (length input)) w.in-Some.field-0))
+      | inr w ↦ rw (known.end-out, w.out-is, inv.8, kb, eB, w.in-None.is, append-nil) refl
+    ]
+
+pub impl-Encoding-encode-from_utf8_unchecked-requires {𝓁} : impl-Encoding-encode-from_utf8_unchecked-requires-goal {𝓁}
+impl-Encoding-encode-from_utf8_unchecked-requires known =
+    let S = known.args.self.now in
+    rw (known.write.ensures.value, known.new-out.ensures.value)
+      (below-utf8 _ (encode-below S.symbols S.bit S.msb S.pad known.args.input.now
+        known.ranges.self-invariant.ascii known.ranges.self-invariant.ascii_pad))
+
+pub impl-Encoding-first_bad-returns-then-values-base {𝓁} : impl-Encoding-first_bad-returns-then-values-base-goal {𝓁}
+impl-Encoding-first_bad-returns-then-values-base known =
+    let inv = known.scan.invariant in
+    let j = known.scan.j in
+    let S = known.args.self.now in
+    let t = known.args.t.now in
+    let s = known.args.s in
+    let et : known.element-t.value ≡ get_or t (s + j) 0 = got-any {l = t} 0 known.element-t.is in
+    let ev : known.element-self-values.value ≡ get_or S.values known.element-t.value 128 =
+      got-any {l = S.values} 128 known.element-self-values.is in
+    let step : first_bad S.bit S.values t s (suc j) ≡ Some j = grind (inv.1, inv.2, et, ev, known.if-values-base.is) in
+    sym (first-stays S.bit S.values t s (suc j) known.args.n j step (omega (known.scan-test.is)))
+
+pub impl-Encoding-first_bad-scan-preserved {𝓁} : impl-Encoding-first_bad-scan-preserved-goal {𝓁}
+impl-Encoding-first_bad-scan-preserved known =
+    let inv = known.scan.invariant in
+    let j = known.scan.j in
+    let S = known.args.self.now in
+    let t = known.args.t.now in
+    let s = known.args.s in
+    let et : known.element-t.value ≡ get_or t (s + j) 0 = got-any {l = t} 0 known.element-t.is in
+    let ev : known.element-self-values.value ≡ get_or S.values known.element-t.value 128 =
+      got-any {l = S.values} 128 known.element-self-values.is in
+    let tj : known.j.result ≡ suc j = omega (known.j.is) in
+    ( omega (known.scan-test.is, known.j.is), inv.1, rw tj (grind (inv.1, inv.2, et, ev, known.if-values-base.is)) )
+
+pub impl-Encoding-yblock-digits-preserved {𝓁} : impl-Encoding-yblock-digits-preserved-goal {𝓁}
+impl-Encoding-yblock-digits-preserved known =
+    let inv = known.digits.invariant in
+    let j = known.digits.j in
+    let S = known.args.self.now in
+    let msb = S.msb in
+    let t = known.args.t.now in
+    let s = known.args.s in
+    let n = known.args.n in
+    let d = known.dec-d.result in
+    let pk : known.if-msb.value ≡ pick msb d j =
+      elim known.if-msb.branch [
+        | inl w ↦ grind (w.if-msb.is, w.value-is)
+        | inr w ↦ grind (w.if-msb.is, w.value-is)
+      ] in
+    let vv : (known.if-place-n.v ≡ vat S.values t s n known.place.result) × (known.if-place-n.v < 2 ^ S.bit) =
+      elim known.if-place-n.branch [
+        | inl w ↦
+            let et : w.element-t.value ≡ get_or t (s + known.place.result) 0 = got-any {l = t} 0 w.element-t.is in
+            let ev : w.element-self-values.value ≡ get_or S.values w.element-t.value 128 =
+              got-any {l = S.values} 128 w.element-self-values.is in
+            let small = first-none S.bit S.values t s n known.place.result known.requires.3 w.if-place-n.is in
+            ( grind (w.v-is, et, ev, w.if-place-n.is), grind (w.v-is, et, ev, small) )
+        | inr w ↦ (grind (w.v-is, w.if-place-n.is), grind (w.v-is, two-pow-pos S.bit))
+      ] in
+    let t2 : known.j.result ≡ suc j = omega (known.j.is) in
+    let below : known.y.result < known.pow2-base.result ^ suc j =
+      rw (known.y.is, pow-suc known.pow2-base.result j)
+        (digit-lt known.digits.y (known.pow2-base.result ^ j) _ known.pow2-base.result inv.3 (rw inv.2 vv.1)) in
+    ( omega (known.digits-test.is, known.j.is), inv.1, inv.2, rw t2 below
+    , rw (t2, known.y.is, inv.4, vv.0, known.place.is, pk) refl )
+
+pub impl-Encoding-pads-back-preserved {𝓁} : impl-Encoding-pads-back-preserved-goal {𝓁}
+impl-Encoding-pads-back-preserved known =
+    let inv = known.back.invariant in
+    let m = known.back.m in
+    let vals = known.args.self.now.values in
+    let t = known.args.t.now in
+    let s = known.args.s in
+    let et : known.element-t.value ≡ get_or t (s + m - 1) 0 = got-any {l = t} 0 known.element-t.is in
+    let ev : known.element-self-values.value ≡ get_or vals known.element-t.value 128 =
+      got-any {l = vals} 128 known.element-self-values.is in
+    let mm : m ≡ suc (m - 1) = omega (known.if-m-gt0.is) in
+    let pl : s + m - 1 ≡ s + (m - 1) = omega (known.if-m-gt0.is) in
+    let e2 : value vals (get_or t (s + (m - 1)) 0) ≡ 130 =
+      rw (← pl, ← et, ← ev) known.if-values-eq130.is in
+    let step0 : pads vals t s (suc (m - 1)) ≡ suc (pads vals t s (m - 1)) = grind (e2) in
+    let step : pads vals t s m ≡ suc (pads vals t s (m - 1)) =
+      subst (λ y. pads vals t s y ≡ suc (pads vals t s (m - 1))) (sym mm) step0 in
+    ( omega (known.m.is, inv.0), grind (inv.1, step, known.m.is, known.if-m-gt0.is) )
+
+pub impl-Encoding-pads-returns {𝓁} : impl-Encoding-pads-returns-goal {𝓁}
+impl-Encoding-pads-returns known =
+    let inv = known.back.invariant in
+    let m = known.back.m in
+    let vals = known.args.self.now.values in
+    let t = known.args.t.now in
+    let s = known.args.s in
+    elim known.not-then-m-gt0.branch [
+      | inl w ↦
+          let z : m ≡ zero = omega (w.if-m-gt0.is) in
+          let p0 : pads vals t s m ≡ 0 = subst (λ y. pads vals t s y ≡ 0) (sym z) refl in
+          (grind (inv.1, p0), omega (inv.0))
+      | inr w ↦
+          let et : w.element-t.value ≡ get_or t (s + m - 1) 0 = got-any {l = t} 0 w.element-t.is in
+          let ev : w.element-self-values.value ≡ get_or vals w.element-t.value 128 =
+            got-any {l = vals} 128 w.element-self-values.is in
+          let mm : m ≡ suc (m - 1) = omega (w.if-m-gt0.is) in
+          let pl : s + m - 1 ≡ s + (m - 1) = omega (w.if-m-gt0.is) in
+          let ne : value vals (get_or t (s + (m - 1)) 0) ≡ 130 → ⊥ =
+            λ q. w.if-values-eq130.is (ev ∙ ap (λ c. get_or vals c 128) (et ∙ ap (λ i. get_or t i 0) pl) ∙ q) in
+          let p0 : pads vals t s m ≡ 0 = subst (λ y. pads vals t s y ≡ 0) (sym mm) (pads-stop vals t s (m - 1) ne) in
+          (grind (inv.1, p0), omega (inv.0))
+    ]
+
+pub impl-Encoding-part-overflow_add-result {𝓁} : impl-Encoding-part-overflow_add-result-goal {𝓁}
+impl-Encoding-part-overflow_add-result known =
+    let S = known.args.self.now in
+    let ej : first_bad S.bit S.values known.args.t.now known.args.s known.args.n ≡ Some known.in-Some.field-0 =
+      sym known.first_bad.ensures.value ∙ known.in-Some.is in
+    let lt = first-lt S.bit S.values known.args.t.now known.args.s known.args.n known.in-Some.field-0 ej in
+    grind (lt, known.requires.0, known.requires.1, known.target-width)
+
+pub impl-Encoding-part-blocks-init {𝓁} : impl-Encoding-part-blocks-init-goal {𝓁}
+impl-Encoding-part-blocks-init known =
+    let S = known.args.self.now in
+    let none : first_bad S.bit S.values known.args.t.now known.args.s known.args.n ≡ None =
+      sym known.first_bad.ensures.value ∙ known.in-None.is in
+    ( omega, known.enc-e.ensures.value, known.dec-d.ensures.value, refl, grind (known.total.is)
+    , grind (known.blocks.is, known.dec-d.ensures.value), none, grind (append-nil) )
+
+pub impl-Encoding-part-bytes-init {𝓁} : impl-Encoding-part-bytes-init-goal {𝓁}
+impl-Encoding-part-bytes-init known =
+    let inv = known.blocks-2.invariant in
+    let k = known.blocks-2.k in
+    let cnt : known.if-total-e.count ≡ cond (ltb (known.total.result - known.enc-e.result * k) known.enc-e.result)
+                (known.total.result - known.enc-e.result * k) known.enc-e.result =
+      elim known.if-total-e.branch [
+        | inl w ↦ grind (w.if-total-e.is, w.count-is)
+        | inr w ↦ grind (w.if-total-e.is, w.count-is)
+      ] in
+    ( omega (known.blocks-test.is), omega, inv.1, inv.2, inv.3, inv.4, inv.5, inv.6
+    , known.yblock-y.ensures.value.0, known.yblock-y.ensures.value.1, cnt, grind (append-nil, inv.7) )
+
+pub impl-Encoding-part-bytes-preserved {𝓁} : impl-Encoding-part-bytes-preserved-goal {𝓁}
+impl-Encoding-part-bytes-preserved known =
+    let inv = known.bytes.invariant in
+    let i = known.bytes.i in
+    let S = known.args.self.now in
+    let e = known.enc-e.result in
+    let y = known.yblock-y.result in
+    let sh : known.if-msb.sh ≡ shift S.msb e i =
+      elim known.if-msb.branch [
+        | inl w ↦ grind (w.if-msb.is, w.sh-is, w.sh.is)
+        | inr w ↦ grind (w.if-msb.is, w.sh-is)
+      ] in
+    let F : ℕ → ℕ = λ i2. y / 2 ^ (8 * shift S.msb e i2) % 256 in
+    ( inv.0, omega (known.bytes-test.is, known.i.is), inv.2, inv.3, inv.4, inv.5, inv.6, inv.7, inv.8, inv.9, inv.10
+    , pre-gen-next F
+        (known.args.out.old ++ bytes S.bit S.msb S.values known.args.t.now known.args.s known.args.n known.blocks-2.k)
+        known.bytes.out known.borrow-push.new _ i known.i.result inv.11 known.push.ensures.value (ap (λ q. y / 2 ^ (8 * q) % 256) sh) known.i.is )
+
+pub impl-Encoding-part-blocks-preserved {𝓁} : impl-Encoding-part-blocks-preserved-goal {𝓁}
+impl-Encoding-part-blocks-preserved known =
+    let inv = known.bytes.invariant in
+    let k = known.blocks-2.k in
+    let i = known.bytes.i in
+    let S = known.args.self.now in
+    let e = known.enc-e.result in
+    let y = known.yblock-y.result in
+    let ic : i ≡ known.if-total-e.count = omega (known.bytes-test.is, inv.1) in
+    let F : ℕ → ℕ = λ i2. yblock S.bit S.msb S.values known.args.t.now known.args.s known.args.n k / 2 ^ (8 * shift S.msb (enc S.bit) i2) % 256 in
+    let mn : min (enc S.bit) (nbytes S.bit known.args.n - enc S.bit * k) ≡ i =
+      grind (inv.10, inv.2, inv.4, inv.5, ic) in
+    let le : i ≤ enc S.bit = grind (inv.10, inv.2, inv.4, ic) in
+    let bc : take (min (enc S.bit) (nbytes S.bit known.args.n - enc S.bit * k)) (gen F (enc S.bit)) ≡ gen F i =
+      rw mn (take-gen F i (enc S.bit) le) in
+    let t : known.k.result ≡ suc k = omega (known.k.is) in
+    ( omega (known.k.is, inv.0), inv.2, inv.3, inv.4, inv.5, inv.6, inv.7
+    , rw (t, inv.11, inv.8, inv.2, ← bc)
+        (append_assoc known.args.out.old (bytes S.bit S.msb S.values known.args.t.now known.args.s known.args.n k) _) )
+
+pub impl-Encoding-decode-returns-else-size-gt0 {𝓁} : impl-Encoding-decode-returns-else-size-gt0-goal {𝓁}
+impl-Encoding-decode-returns-else-size-gt0 known =
+    let S = known.args.self.now in
+    let input = known.args.input.now in
+    let inv = known.blocks-2.invariant in
+    let k = known.blocks-2.k in
+    let dl0 = known.decode_len.ensures.value in
+    let dl1 : decode_len S.bit (is_some S.pad) known.len.result ≡ Ok known.in-Ok.field-0 = rw known.in-Ok.is at dl0 in
+    let dl : decode_len S.bit (is_some S.pad) (length input) ≡ Ok known.in-Ok.field-0 =
+      rw (← known.len.ensures.value) dl1 in
+    let ps : is_some S.pad ≡ true = grind (known.is_none.ensures.value, known.if-is_none.is) in
+    let sd : known.s.result ≡ dec S.bit * k = grind (known.s.is, inv.2) in
+    let fb0 = not-none known.first_bad.result
+      (λ q. grind (known.is_none-2.ensures.value, known.if-is_none-2.is, q)) in
+    let fb : first_bad S.bit S.values input (dec S.bit * k) (dec S.bit) ≡ Some fb0.0 =
+      rw (← sd, ← inv.2) (sym known.first_bad.ensures.value ∙ fb0.1) in
+    let sz : known.size.result ≡ dec S.bit - pads S.values input (dec S.bit * k) (dec S.bit) =
+      rw (← sd, ← inv.2) (known.size.is ∙ ap (λ q. known.dec-d.result - q) known.pads.ensures.value.0) in
+    let bad : (known.size.result ≤ 0) ⊎ ((0 < known.size.result) × (S.bit ≤ S.bit * known.size.result % 8)) =
+      elim known.not-then-size-gt0.branch [
+        | inl w ↦ inl w.if-size-gt0.is
+        | inr w ↦ inr (w.if-size-gt0.is, w.if-bit-bit.is)
+      ] in
+    let blk = pad-block-err S.bit S.msb S.ctb S.values input k fb0.0 known.size.result (known.s.result + known.size.result)
+      fb sz bad (ap (λ q. q + known.size.result) sd) in
+    let nxt = pad-next-err S.bit S.msb S.ctb S.values input k known.blocks-2.out _ inv.4 blk in
+    let lt : suc k ≤ length input / dec S.bit = grind (known.blocks-test.is, inv.2, inv.3) in
+    decode-pad S.bit S.msb S.ctb S.pad S.values input known.in-Ok.field-0 dl ps
+      ∙ pad-stays S.bit S.msb S.ctb S.values input (suc k) (length input / dec S.bit) _ nxt lt
+
+pub impl-Encoding-decode-returns-in-Err-2 {𝓁} : impl-Encoding-decode-returns-in-Err-2-goal {𝓁}
+impl-Encoding-decode-returns-in-Err-2 known =
+    let S = known.args.self.now in
+    let input = known.args.input.now in
+    let inv = known.blocks-2.invariant in
+    let k = known.blocks-2.k in
+    let dl0 = known.decode_len.ensures.value in
+    let dl1 : decode_len S.bit (is_some S.pad) known.len.result ≡ Ok known.in-Ok.field-0 = rw known.in-Ok.is at dl0 in
+    let dl : decode_len S.bit (is_some S.pad) (length input) ≡ Ok known.in-Ok.field-0 =
+      rw (← known.len.ensures.value) dl1 in
+    let ps : is_some S.pad ≡ true = grind (known.is_none.ensures.value, known.if-is_none.is) in
+    let sd : known.s.result ≡ dec S.bit * k = grind (known.s.is, inv.2) in
+    let fbe : known.first_bad.result ≡ first_bad S.bit S.values input (dec S.bit * k) (dec S.bit) =
+      rw (← sd, ← inv.2) known.first_bad.ensures.value in
+    let size = known.if-is_none-2.size in
+    let cases : ((first_bad S.bit S.values input (dec S.bit * k) (dec S.bit) ≡ None) × (size ≡ dec S.bit))
+      ⊎ ((j : ℕ) × (first_bad S.bit S.values input (dec S.bit * k) (dec S.bit) ≡ Some j)
+          × (size ≡ dec S.bit - pads S.values input (dec S.bit * k) (dec S.bit)) × (0 < size) × (S.bit * size % 8 < S.bit)) =
+      elim known.if-is_none-2.branch [
+        | inl w ↦
+            let none : known.first_bad.result ≡ None = grind (known.is_none-2.ensures.value, w.if-is_none-2.is) in
+            inl (sym fbe ∙ none, w.size-is ∙ inv.2)
+        | inr w ↦
+            let fb0 = not-none known.first_bad.result
+              (λ q. grind (known.is_none-2.ensures.value, w.if-is_none-2.is, q)) in
+            let sz : size ≡ dec S.bit - pads S.values input (dec S.bit * k) (dec S.bit) =
+              rw (← sd, ← inv.2) (w.size-is ∙ w.size.is ∙ ap (λ q. known.dec-d.result - q) w.pads.ensures.value.0) in
+            inr (fb0.0, sym fbe ∙ fb0.1, sz, rw w.size-is w.if-size-gt0.is, rw w.size-is w.if-bit-bit.is)
+      ] in
+    let blkp = pad-block-part S.bit S.msb S.ctb S.values input k size cases in
+    let pe = part-err _ _ _ known.part-2.result known.in-Err-part-2.field-0 known.part-2.ensures.value known.in-Err-part-2.is in
+    let blk = blkp ∙ subst (λ q. part S.bit S.msb S.ctb S.values input q size ≡ Err (known.in-Err-part-2.field-0.position, known.in-Err-part-2.field-0.kind)) sd pe in
+    let nxt = pad-next-err S.bit S.msb S.ctb S.values input k known.blocks-2.out _ inv.4 blk in
+    let lt : suc k ≤ length input / dec S.bit = grind (known.blocks-test.is, inv.2, inv.3) in
+    decode-pad S.bit S.msb S.ctb S.pad S.values input known.in-Ok.field-0 dl ps
+      ∙ pad-stays S.bit S.msb S.ctb S.values input (suc k) (length input / dec S.bit) _ nxt lt

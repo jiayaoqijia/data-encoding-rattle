@@ -1,0 +1,227 @@
+-- Copyright 2026 The data-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The encodings of the Rust crate `data-encoding`: symbols of `b` bits, for `b` from 1 to 6, the bits of the bytes
+-- taken from the most or the least significant first, with or without padding.
+--
+-- A byte is a number below 256, and a text is the list of its bytes. An encoding is its symbols (the character of
+-- each value below `2 ^ b`), the table that reads a character back (256 entries: a value below `2 ^ b`, 130 for the
+-- padding character, 128 for none), the width `b`, the bit order, whether the bits past the last byte have to be 0,
+-- and the padding.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, leb, length, ltb, min, not, take, true,
+    ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.data_encoding.types use DecodeKind
+from native.List use get_or, replicate, set
+
+pub mod RoundTrip
+
+-- ---- Blocks
+
+-- A block of `enc b` bytes is written as `dec b` symbols: they have the same number of bits.
+abbrev pub enc : ℕ → ℕ
+enc b = cond (eqb b 3 || eqb b 6) 3 (cond (eqb b 5) 5 1)
+
+abbrev pub dec : ℕ → ℕ
+dec b = enc b * 8 / b
+
+-- The number with the digits `g 0`, …, `g (n - 1)` in base `B`, the first the most significant.
+abbrev pub horner : ℕ → (ℕ → ℕ) → ℕ → ℕ
+horner _ _ zero = 0
+horner B g (suc i) = horner B g i * B + g i
+
+-- The place in a block of `n` of the digit `i` of `horner`: with the most significant bits first, the first place.
+abbrev pub pick : Bool → ℕ → ℕ → ℕ
+pick msb n i = cond msb i (n - 1 - i)
+
+-- How far the place `j` of a block of `n` is shifted in the number of the block.
+abbrev pub shift : Bool → ℕ → ℕ → ℕ
+shift msb n j = cond msb (n - 1 - j) j
+
+-- The list `f 0`, …, `f (n - 1)`.
+abbrev pub gen : (ℕ → ℕ) → ℕ → List ℕ
+gen _ zero = []
+gen f (suc n) = gen f n ++ [ f n ]
+
+-- ---- Writing
+
+-- The byte at `i`, and 0 past the end.
+abbrev pub at : List ℕ → ℕ → ℕ
+at l i = get_or l i 0
+
+-- The number of the block `k` of the bytes.
+abbrev pub xblock : ℕ → Bool → List ℕ → ℕ → ℕ
+xblock b msb l k = horner 256 (λ i. at l (enc b * k + pick msb (enc b) i)) (enc b)
+
+-- The value of the symbol `j` of the block `k`.
+abbrev pub symbol : ℕ → Bool → List ℕ → ℕ → ℕ → ℕ
+symbol b msb l k j = xblock b msb l k / 2 ^ (b * shift msb (dec b) j) % 2 ^ b
+
+-- How many symbols `n` bytes need, without padding.
+abbrev pub nsym : ℕ → ℕ → ℕ
+nsym b n = (8 * n + b - 1) / b
+
+-- How many blocks `n` bytes fill, the last of which may be short.
+abbrev pub nblocks : ℕ → ℕ → ℕ
+nblocks b n = (n + enc b - 1) / enc b
+
+-- The characters of the block `k`.
+abbrev pub block_chars : List ℕ → ℕ → Bool → List ℕ → ℕ → List ℕ
+block_chars syms b msb l k =
+    take (min (dec b) (nsym b (length l) - dec b * k)) (gen (λ j. get_or syms (symbol b msb l k j) 0) (dec b))
+
+-- The characters of the first `k` blocks.
+abbrev pub chars : List ℕ → ℕ → Bool → List ℕ → ℕ → List ℕ
+chars _ _ _ _ zero = []
+chars syms b msb l (suc k) = chars syms b msb l k ++ block_chars syms b msb l k
+
+-- The length of the text of `n` bytes.
+abbrev pub encode_len : ℕ → Option ℕ → ℕ → ℕ
+encode_len b None n = nsym b n
+encode_len b (Some _) n = nblocks b n * dec b
+
+-- The text of the bytes.
+abbrev pub encode : List ℕ → ℕ → Bool → Option ℕ → List ℕ → List ℕ
+encode syms b msb pad l =
+    chars syms b msb l (nblocks b (length l))
+      ++ elim pad [ | None ↦ [] | Some p ↦ replicate (nblocks b (length l) * dec b - nsym b (length l)) p ]
+
+-- ---- Reading
+
+-- What the table says of a character.
+abbrev pub value : List ℕ → ℕ → ℕ
+value vals c = get_or vals c 128
+
+-- The value of the character `i` of the part of `n` characters from `s`, and 0 past it.
+abbrev pub vat : List ℕ → List ℕ → ℕ → ℕ → ℕ → ℕ
+vat vals t s n i = cond (ltb i n) (value vals (get_or t (s + i) 0)) 0
+
+-- The number of the block `k` of that part.
+abbrev pub yblock : ℕ → Bool → List ℕ → List ℕ → ℕ → ℕ → ℕ → ℕ
+yblock b msb vals t s n k = horner (2 ^ b) (λ j. vat vals t s n (dec b * k + pick msb (dec b) j)) (dec b)
+
+-- How many bytes `n` symbols give.
+abbrev pub nbytes : ℕ → ℕ → ℕ
+nbytes b n = b * n / 8
+
+-- How many blocks of characters, the last of which may be short.
+abbrev pub ndblocks : ℕ → ℕ → ℕ
+ndblocks b n = (n + dec b - 1) / dec b
+
+-- The bytes of the block `k`.
+abbrev pub block_bytes : ℕ → Bool → List ℕ → List ℕ → ℕ → ℕ → ℕ → List ℕ
+block_bytes b msb vals t s n k =
+    take (min (enc b) (nbytes b n - enc b * k))
+      (gen (λ i. yblock b msb vals t s n k / 2 ^ (8 * shift msb (enc b) i) % 256) (enc b))
+
+abbrev pub bytes : ℕ → Bool → List ℕ → List ℕ → ℕ → ℕ → ℕ → List ℕ
+bytes _ _ _ _ _ _ zero = []
+bytes b msb vals t s n (suc k) = bytes b msb vals t s n k ++ block_bytes b msb vals t s n k
+
+-- The first of the `n` characters from `s` that isn't a symbol.
+abbrev pub first_bad : ℕ → List ℕ → List ℕ → ℕ → ℕ → Option ℕ
+first_bad _ _ _ _ zero = None
+first_bad b vals t s (suc j) =
+    elim (first_bad b vals t s j) [
+      | Some i ↦ Some i
+      | None ↦ cond (ltb (value vals (get_or t (s + j) 0)) (2 ^ b)) None (Some j)
+    ]
+
+-- Whether the last symbol of the part has a bit set past the last byte, when that is checked.
+abbrev pub trail_bad : ℕ → Bool → Bool → List ℕ → List ℕ → ℕ → ℕ → Bool
+trail_bad b msb ctb vals t s n =
+    ctb && not (eqb (8 % b) 0) && not (eqb (b * n % 8) 0)
+      && not (eqb (cond msb (value vals (get_or t (s + n - 1) 0) % 2 ^ (b * n % 8))
+                    (value vals (get_or t (s + n - 1) 0) / 2 ^ (b - b * n % 8) % 2 ^ (b * n % 8))) 0)
+
+-- The bytes of the `n` characters from `s`, read without padding, or the place and the kind of the error.
+abbrev pub part : ℕ → Bool → Bool → List ℕ → List ℕ → ℕ → ℕ → Result (List ℕ) (ℕ × DecodeKind)
+part b msb ctb vals t s n =
+    elim (first_bad b vals t s n) [
+      | Some j ↦ Err (s + j, DecodeKind.Symbol)
+      | None ↦
+          cond (trail_bad b msb ctb vals t s n) (Err (s + n - 1, DecodeKind.Trailing))
+            (Ok (bytes b msb vals t s n (ndblocks b n)))
+    ]
+
+-- How many of the `n` characters from `s` are padding at their end.
+abbrev pub pads : List ℕ → List ℕ → ℕ → ℕ → ℕ
+pads _ _ _ zero = 0
+pads vals t s (suc n) = cond (eqb (value vals (get_or t (s + n) 0)) 130) (suc (pads vals t s n)) 0
+
+-- The first result for `None`, and the second for `Some`.
+abbrev pub sel : Option ℕ → Result (List ℕ) (ℕ × DecodeKind) → Result (List ℕ) (ℕ × DecodeKind) → Result (List ℕ) (ℕ × DecodeKind)
+sel None a _ = a
+sel (Some _) _ b = b
+
+-- The bytes of the block `k` of a padded text. A block with a character that isn't a symbol is read without the
+-- padding at its end, which has to leave a number of symbols that a block can end with.
+abbrev pub pad_rest : ℕ → Bool → Bool → List ℕ → List ℕ → ℕ → Result (List ℕ) (ℕ × DecodeKind)
+pad_rest b msb ctb vals t k =
+      (cond (ltb 0 (dec b - pads vals t (dec b * k) (dec b)) && ltb (b * (dec b - pads vals t (dec b * k) (dec b)) % 8) b)
+        (part b msb ctb vals t (dec b * k) (dec b - pads vals t (dec b * k) (dec b)))
+        (Err (dec b * k + (dec b - pads vals t (dec b * k) (dec b)), DecodeKind.Padding)))
+
+abbrev pub pad_block : ℕ → Bool → Bool → List ℕ → List ℕ → ℕ → Result (List ℕ) (ℕ × DecodeKind)
+pad_block b msb ctb vals t k =
+    sel (first_bad b vals t (dec b * k) (dec b)) (part b msb ctb vals t (dec b * k) (dec b)) (pad_rest b msb ctb vals t k)
+
+-- The bytes of the first `k` blocks of a padded text.
+abbrev pub pad_blocks : ℕ → Bool → Bool → List ℕ → List ℕ → ℕ → Result (List ℕ) (ℕ × DecodeKind)
+pad_blocks _ _ _ _ _ zero = Ok []
+pad_blocks b msb ctb vals t (suc k) =
+    elim (pad_blocks b msb ctb vals t k) [
+      | Err e ↦ Err e
+      | Ok w ↦ elim (pad_block b msb ctb vals t k) [ | Err e ↦ Err e | Ok v ↦ Ok (w ++ v) ]
+    ]
+
+-- How many bytes at most a text of `n` characters gives, or the place where its length goes wrong.
+abbrev pub decode_len : ℕ → Bool → ℕ → Result ℕ (ℕ × DecodeKind)
+decode_len b padded n =
+    cond padded
+      (cond (eqb (n % dec b) 0) (Ok (n / dec b * enc b)) (Err (n / dec b * dec b, DecodeKind.Length)))
+      (cond (eqb (b * n % 8 / b) 0) (Ok (b * n / 8)) (Err (n - b * n % 8 / b, DecodeKind.Length)))
+
+abbrev pub is_some : Option ℕ → Bool
+is_some None = false
+is_some (Some _) = true
+
+-- The bytes of the text, or the place and the kind of the first error.
+abbrev pub decode : ℕ → Bool → Bool → Option ℕ → List ℕ → List ℕ → Result (List ℕ) (ℕ × DecodeKind)
+decode b msb ctb pad vals t =
+    elim (decode_len b (is_some pad) (length t)) [
+      | Err e ↦ Err e
+      | Ok _ ↦
+          cond (is_some pad) (pad_blocks b msb ctb vals t (length t / dec b)) (part b msb ctb vals t 0 (length t))
+    ]
+
+-- ---- Making an encoding
+
+-- The table after the first `k` symbols are entered, each with its value.
+abbrev pub table : List ℕ → ℕ → List ℕ
+table _ zero = replicate 256 128
+table syms (suc k) = set (table syms k) (get_or syms k 0) k
+
+-- The table, with the padding character entered as 130.
+abbrev pub with_pad : List ℕ → Option ℕ → List ℕ
+with_pad vals None = vals
+with_pad vals (Some p) = set vals p 130
+
+-- The table after the first `k` characters of `from` are read as those of `to`.
+abbrev pub translated : List ℕ → List ℕ → List ℕ → ℕ → List ℕ
+translated vals _ _ zero = vals
+translated vals from to (suc k) =
+    set (translated vals from to k) (get_or from k 0) (get_or (translated vals from to k) (get_or to k 0) 128)
+
+-- Whether each character that the table reads is the one that its value is written as, and the bits past the last
+-- byte are checked: then each text that is read is the only one for its bytes.
+abbrev pub canonical_from : ℕ → List ℕ → List ℕ → ℕ → Bool
+canonical_from _ _ _ zero = true
+canonical_from b syms vals (suc c) =
+    canonical_from b syms vals c
+      && (eqb (value vals c) 128 || (ltb (value vals c) (2 ^ b) && eqb (get_or syms (value vals c) 0) c))
+
+abbrev pub canonical : ℕ → Bool → List ℕ → List ℕ → Bool
+canonical b ctb syms vals = ctb && canonical_from b syms vals 256

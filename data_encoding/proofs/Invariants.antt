@@ -1,0 +1,135 @@
+-- Copyright 2026 The data-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, ltb, None, Ok, Option, Result, Some, [], cond, false, length, take, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌,
+    ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.data_encoding.crate.given use
+    pow2-given, impl-Encoding-new-given, impl-Encoding-translate-given, impl-Encoding-is_canonical-given,
+    impl-Encoding-xblock-given, impl-Encoding-write-given, impl-Encoding-first_bad-given,
+    impl-Encoding-yblock-given, impl-Encoding-part-given, impl-Encoding-pads-given, impl-Encoding-decode-given
+from Rattle.data_encoding.specs use
+    bytes, canonical_from, chars, enc, dec, first_bad, gen, horner, pad_blocks, pads, pick, shift, at, vat, table,
+    translated, xblock, nsym, nblocks, symbol, yblock, nbytes, ndblocks
+from native.List use get_or, replicate
+
+abbrev pub pow2 {𝓁} : pow2-given {𝓁, _}
+pow2 = record {
+  pow = λ now. (now.i ≤ now.bit) × (now.p ≡ 2 ^ now.i);
+  pow-measure = λ now. now.bit - now.i;
+}
+
+abbrev pub impl-Encoding-new {𝓁} : impl-Encoding-new-given {𝓁, _}
+impl-Encoding-new = record {
+  symbols = λ now.
+    (now.v ≤ now.n) × (now.n ≡ 2 ^ now.bit) × (length now.syms ≡ 64) × (length now.values ≡ 256)
+    × ((w : ℕ) → w < now.v → get_or now.syms w 0 ≡ get_or now.symbols.now w 0)
+    × (now.values ≡ table now.symbols.now now.v);
+  symbols-measure = λ now. now.n - now.v;
+}
+
+abbrev pub impl-Encoding-translate {𝓁} : impl-Encoding-translate-given {𝓁, _}
+impl-Encoding-translate = record {
+  pairs = λ now.
+    (now.i ≤ length now.from.now) × (length now.values ≡ 256)
+    × (now.values ≡ translated now.self.values now.from.now now.to.now now.i);
+  pairs-measure = λ now. length now.from - now.i;
+}
+
+abbrev pub impl-Encoding-is_canonical {𝓁} : impl-Encoding-is_canonical-given {𝓁, _}
+impl-Encoding-is_canonical = record {
+  chars = λ now.
+    (now.c ≤ 256) × (now.base ≡ 2 ^ now.self.now.bit)
+    × (canonical_from now.self.now.bit now.self.now.symbols now.self.now.values now.c ≡ true);
+  chars-measure = λ now. 256 - now.c;
+}
+
+abbrev pub impl-Encoding-xblock {𝓁} : impl-Encoding-xblock-given {𝓁, _}
+impl-Encoding-xblock = record {
+  digits = λ now.
+    (now.i ≤ now.e) × (now.e ≡ enc now.self.now.bit) × (now.n ≡ length now.input.now) × (now.x < 256 ^ now.i)
+    × (now.x ≡ horner 256 (λ i. at now.input.now (now.e * now.k + pick now.self.now.msb now.e i)) now.i);
+  digits-measure = λ now. now.e - now.i;
+}
+
+abbrev pub impl-Encoding-write {𝓁} : impl-Encoding-write-given {𝓁, _}
+impl-Encoding-write = record {
+  blocks = λ now.
+    (now.k ≤ now.blocks) × (now.e ≡ enc now.bit) × (now.d ≡ dec now.bit) × (now.bit ≡ now.self.now.bit)
+    × (now.n ≡ length now.input.now) × (now.total ≡ nsym now.bit now.n) × (now.blocks ≡ nblocks now.bit now.n)
+    × (now.base ≡ 2 ^ now.bit)
+    × (now.out.old ≡ now.args.out.old ++ chars now.self.now.symbols now.bit now.self.now.msb now.input.now now.k);
+  blocks-measure = λ now. now.blocks - now.k;
+  syms = λ now.
+    (now.k < now.blocks) × (now.j ≤ now.count) × (now.e ≡ enc now.bit) × (now.d ≡ dec now.bit)
+    × (now.bit ≡ now.self.now.bit) × (now.n ≡ length now.input.now) × (now.total ≡ nsym now.bit now.n)
+    × (now.blocks ≡ nblocks now.bit now.n) × (now.base ≡ 2 ^ now.bit)
+    × (now.x ≡ xblock now.bit now.self.now.msb now.input.now now.k)
+    × (now.count ≡ cond (ltb (now.total - now.d * now.k) now.d) (now.total - now.d * now.k) now.d)
+    × (now.out.old ≡ now.args.out.old ++ chars now.self.now.symbols now.bit now.self.now.msb now.input.now now.k
+         ++ gen (λ j. get_or now.self.now.symbols (symbol now.bit now.self.now.msb now.input.now now.k j) 0) now.j);
+  syms-measure = λ now. now.count - now.j;
+  pads = λ now.
+    (now.total ≤ now.m) × (now.m ≤ now.blocks * now.d) × (now.d ≡ dec now.bit) × (now.bit ≡ now.self.now.bit)
+    × (now.n ≡ length now.input.now) × (now.total ≡ nsym now.bit now.n) × (now.blocks ≡ nblocks now.bit now.n)
+    × (now.out.old ≡ now.args.out.old ++ chars now.self.now.symbols now.bit now.self.now.msb now.input.now now.blocks
+         ++ replicate (now.m - now.total) now.p);
+  pads-measure = λ now. now.blocks * now.d - now.m;
+}
+
+abbrev pub impl-Encoding-first_bad {𝓁} : impl-Encoding-first_bad-given {𝓁, _}
+impl-Encoding-first_bad = record {
+  scan = λ now.
+    (now.j ≤ now.n) × (now.base ≡ 2 ^ now.self.now.bit)
+    × (first_bad now.self.now.bit now.self.now.values now.t.now now.s now.j ≡ None);
+  scan-measure = λ now. now.n - now.j;
+}
+
+abbrev pub impl-Encoding-yblock {𝓁} : impl-Encoding-yblock-given {𝓁, _}
+impl-Encoding-yblock = record {
+  digits = λ now.
+    (now.j ≤ now.d) × (now.d ≡ dec now.self.now.bit) × (now.base ≡ 2 ^ now.self.now.bit)
+    × (now.y < now.base ^ now.j)
+    × (now.y ≡ horner now.base
+         (λ j. vat now.self.now.values now.t.now now.s now.n (now.d * now.k + pick now.self.now.msb now.d j)) now.j);
+  digits-measure = λ now. now.d - now.j;
+}
+
+abbrev pub impl-Encoding-part {𝓁} : impl-Encoding-part-given {𝓁, _}
+impl-Encoding-part = record {
+  blocks = λ now.
+    (now.k ≤ now.blocks) × (now.e ≡ enc now.bit) × (now.d ≡ dec now.bit) × (now.bit ≡ now.self.now.bit)
+    × (now.total ≡ nbytes now.bit now.n) × (now.blocks ≡ ndblocks now.bit now.n)
+    × (first_bad now.bit now.self.now.values now.t.now now.s now.n ≡ None)
+    × (now.out.old ≡ now.args.out.old ++ bytes now.bit now.self.now.msb now.self.now.values now.t.now now.s now.n now.k);
+  blocks-measure = λ now. now.blocks - now.k;
+  bytes = λ now.
+    (now.k < now.blocks) × (now.i ≤ now.count) × (now.e ≡ enc now.bit) × (now.d ≡ dec now.bit)
+    × (now.bit ≡ now.self.now.bit) × (now.total ≡ nbytes now.bit now.n) × (now.blocks ≡ ndblocks now.bit now.n)
+    × (first_bad now.bit now.self.now.values now.t.now now.s now.n ≡ None)
+    × (now.y ≡ yblock now.bit now.self.now.msb now.self.now.values now.t.now now.s now.n now.k) × (now.y < 2 ^ 40)
+    × (now.count ≡ cond (ltb (now.total - now.e * now.k) now.e) (now.total - now.e * now.k) now.e)
+    × (now.out.old ≡ now.args.out.old ++ bytes now.bit now.self.now.msb now.self.now.values now.t.now now.s now.n now.k
+         ++ gen (λ i. now.y / 2 ^ (8 * shift now.self.now.msb now.e i) % 256) now.i);
+  bytes-measure = λ now. now.count - now.i;
+}
+
+abbrev pub impl-Encoding-pads {𝓁} : impl-Encoding-pads-given {𝓁, _}
+impl-Encoding-pads = record {
+  back = λ now.
+    (now.m ≤ now.n) × (pads now.self.now.values now.t.now now.s now.n ≡ (now.n - now.m) + pads now.self.now.values now.t.now now.s now.m);
+  back-measure = λ now. now.m;
+}
+
+abbrev pub impl-Encoding-decode {𝓁} : impl-Encoding-decode-given {𝓁, _}
+impl-Encoding-decode = record {
+  blocks = λ now.
+    (now.k ≤ now.blocks) × (now.bit ≡ now.self.now.bit) × (now.d ≡ dec now.bit) × (now.blocks ≡ length now.input.now / now.d)
+    × (pad_blocks now.bit now.self.now.msb now.self.now.ctb now.self.now.values now.input.now now.k ≡ Ok now.out);
+  blocks-measure = λ now. now.blocks - now.k;
+}

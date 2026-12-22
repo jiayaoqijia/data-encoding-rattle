@@ -1,0 +1,311 @@
+-- Copyright 2026 The data-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Steps of the loops: a scan that goes one character further, a number with one more digit, a list with one more
+-- element.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], inl, inr, length, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌,
+    ◌≤◌, ◌⊎◌, ◌^◌
+from Rattle.data_encoding.specs use
+    block_chars, canonical_from, chars, dec, enc, encode, first_bad, gen, horner, nblocks, pads, symbol, value
+from Rattle.core.specs.Lemmas.Text.Characters use utf8_of_ascii
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from std.Option use some
+from Rattle.data_encoding.specs use decode, decode_len, is_some, pad_block, pad_blocks
+from Rattle.data_encoding.types use DecodeError, DecodeKind
+from Rattle.data_encoding.specs use part, pad_rest, sel
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.Nat use mod-lt
+from native.Bits use two-pow-pos
+from RattleGenerated.Prelude use ⊤
+from native.Bool use eqb, leb, ltb
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-append, get_or-append_right, lengths, take, take-append_of_le,
+    take-length, take-nil, replicate, get_or-take, get_or-eq_default, length-take
+from native.Nat use mul-le-mul_right, pow-suc
+from std.Bool use Bool, cond, false, true
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- The value at a place, from `xs[i]`.
+pub got : {l : List ℕ} {i v : ℕ} → get_elem? l i ≡ Some v → i < length l → v ≡ get_or l i 0
+got {l} {i} {v} at lt = cc (get_elem?-eq-get_or l 0 lt, at)
+
+-- The same, with another default.
+pub got-at : {l : List ℕ} {i v : ℕ} (d : ℕ) → get_elem? l i ≡ Some v → i < length l → v ≡ get_or l i d
+got-at {l} {i} {v} d at lt = cc (get_elem?-eq-get_or l d lt, at)
+
+-- The same, without a bound: an element is in the list.
+pub got-any : {l : List ℕ} {i v : ℕ} (d : ℕ) → get_elem? l i ≡ Some v → v ≡ get_or l i d
+got-any {l} {i} {v} d at =
+    let cases : (i < length l) ⊎ (length l ≤ i) = omega in
+    elim cases [
+      | inl lt ↦ got-at d at lt
+      | inr ge ↦ absurd (cc (get_elem?-eq-none l {n = i} ge, at))
+    ]
+
+-- A scan that found a character keeps it.
+pub first-stays : (b : ℕ) (vals t : List ℕ) (s j m x : ℕ) → first_bad b vals t s j ≡ Some x → j ≤ m
+    → first_bad b vals t s m ≡ Some x
+first-stays b vals t s j zero x e le =
+    let q : j ≡ zero = omega (le) in
+    let e2 : first_bad b vals t s zero ≡ Some x = rw q at e in
+    absurd (cc (e2))
+first-stays b vals t s j (suc m) x e le =
+    let cases : (j ≡ suc m) ⊎ (j ≤ m) = omega (le) in
+    elim cases [
+      | inl q ↦ subst (λ y. first_bad b vals t s y ≡ Some x) q e
+      | inr q ↦ grind (first-stays b vals t s j m x e q)
+    ]
+
+-- A scan one character longer that found none.
+pub first-none-pre : (b : ℕ) (vals t : List ℕ) (s n : ℕ) → first_bad b vals t s (suc n) ≡ None
+    → (first_bad b vals t s n ≡ None) × (value vals (get_or t (s + n) 0) < 2 ^ b)
+first-none-pre b vals t s n e = go (first_bad b vals t s n) refl
+  where
+    go : (o : Option ℕ) → first_bad b vals t s n ≡ o
+      → (first_bad b vals t s n ≡ None) × (value vals (get_or t (s + n) 0) < 2 ^ b)
+    go (Some y) eo = absurd (grind (e, eo))
+    go None eo = (eo, grind (e, eo))
+
+-- Each character before the end of a scan that found none is a symbol.
+pub first-none : (b : ℕ) (vals t : List ℕ) (s n i : ℕ) → first_bad b vals t s n ≡ None → i < n
+    → value vals (get_or t (s + i) 0) < 2 ^ b
+first-none b vals t s zero i e lt = absurd (omega (lt))
+first-none b vals t s (suc n) i e lt =
+    let pre = first-none-pre b vals t s n e in
+    let cases : (i ≡ n) ⊎ (i < n) = omega (lt) in
+    elim cases [
+      | inl q ↦ subst (λ y. value vals (get_or t (s + y) 0) < 2 ^ b) (sym q) pre.1
+      | inr q ↦ first-none b vals t s n i pre.0 q
+    ]
+
+-- A check that failed stays failed.
+pub canon-stays : (b : ℕ) (syms vals : List ℕ) (c m : ℕ) → canonical_from b syms vals c ≡ false → c ≤ m
+    → canonical_from b syms vals m ≡ false
+canon-stays b syms vals c zero e le =
+    let q : c ≡ zero = omega (le) in
+    let e2 : canonical_from b syms vals zero ≡ false = rw q at e in
+    absurd (cc (e2))
+canon-stays b syms vals c (suc m) e le =
+    let cases : (c ≡ suc m) ⊎ (c ≤ m) = omega (le) in
+    elim cases [
+      | inl q ↦ subst (λ y. canonical_from b syms vals y ≡ false) q e
+      | inr q ↦ grind (canon-stays b syms vals c m e q)
+    ]
+
+-- The length of a list made by `gen`.
+pub length-gen : (f : ℕ → ℕ) (n : ℕ) → length (gen f n) ≡ n
+length-gen f zero = refl
+length-gen f (suc n) = grind (lengths, length-gen f n)
+
+-- The first `m` elements of a list made by `gen`.
+pub take-gen : (f : ℕ → ℕ) (m n : ℕ) → m ≤ n → take m (gen f n) ≡ gen f m
+take-gen f m zero le =
+    let q : m ≡ zero = omega (le) in
+    rw q (take-nil zero)
+take-gen f m (suc n) le =
+    let cases : (m ≡ suc n) ⊎ (m ≤ n) = omega (le) in
+    elim cases [
+      | inl q ↦
+          let whole : take (suc n) (gen f (suc n)) ≡ gen f (suc n) =
+            subst (λ y. take y (gen f (suc n)) ≡ gen f (suc n)) (length-gen f (suc n)) (take-length (gen f (suc n))) in
+          subst (λ y. take y (gen f (suc n)) ≡ gen f y) (sym q) whole
+      | inr q ↦ take-append_of_le m (gen f n) [ f n ] (rw (length-gen f n) q) ∙ take-gen f m n q
+    ]
+
+-- One more digit.
+pub digit-lt : (h p g B : ℕ) → h < p → g < B → h * B + g < p * B
+digit-lt h p g B hp gB = omega (mul-le-mul_right {m = suc h} {n = p} B (omega (hp)))
+
+-- A number of `n` digits in base `B` is below `B ^ n`.
+pub horner-lt : (B : ℕ) (g : ℕ → ℕ) (n : ℕ) → ((i : ℕ) → i < n → g i < B) → horner B g n < B ^ n
+horner-lt B g zero h = omega
+horner-lt B g (suc n) h =
+    let below = horner-lt B g n (λ i lt. h i (omega (lt))) in
+    rw (pow-suc B n) (digit-lt (horner B g n) (B ^ n) (g n) B below (h n (omega)))
+
+-- The padding at the end of a part, when the character before it isn't padding.
+pub pads-stop : (vals t : List ℕ) (s m : ℕ) → (value vals (get_or t (s + m) 0) ≡ 130 → ⊥) → pads vals t s (suc m) ≡ 0
+pads-stop vals t s m ne = grind (ne)
+
+-- The six widths, with the bytes and the symbols of a block.
+pub widths : (b : ℕ) → 1 ≤ b → b ≤ 6
+    → ((b ≡ 1) × (enc b ≡ 1) × (dec b ≡ 8)) ⊎ (((b ≡ 2) × (enc b ≡ 1) × (dec b ≡ 4))
+      ⊎ (((b ≡ 3) × (enc b ≡ 3) × (dec b ≡ 8)) ⊎ (((b ≡ 4) × (enc b ≡ 1) × (dec b ≡ 2))
+      ⊎ (((b ≡ 5) × (enc b ≡ 5) × (dec b ≡ 8)) ⊎ ((b ≡ 6) × (enc b ≡ 3) × (dec b ≡ 4))))))
+widths b l h =
+    let c : (b ≡ 1) ⊎ ((b ≡ 2) ⊎ ((b ≡ 3) ⊎ ((b ≡ 4) ⊎ ((b ≡ 5) ⊎ (b ≡ 6))))) = omega in
+    elim c [
+      | inl q ↦ inl (q, rw q refl, rw q refl)
+      | inr (inl q) ↦ inr (inl (q, rw q refl, rw q refl))
+      | inr (inr (inl q)) ↦ inr (inr (inl (q, rw q refl, rw q refl)))
+      | inr (inr (inr (inl q))) ↦ inr (inr (inr (inl (q, rw q refl, rw q refl))))
+      | inr (inr (inr (inr (inl q)))) ↦ inr (inr (inr (inr (inl (q, rw q refl, rw q refl)))))
+      | inr (inr (inr (inr (inr q)))) ↦ inr (inr (inr (inr (inr (q, rw q refl, rw q refl)))))
+    ]
+
+-- The symbols of `n` bytes fit in their blocks.
+pub nsym-le : (b n : ℕ) → 1 ≤ b → b ≤ 6 → (8 * n + b - 1) / b ≤ (n + enc b - 1) / enc b * dec b
+nsym-le b n l h =
+    elim (widths b l h) [
+      | inl c ↦ rw (c.1, c.0) (omega)
+      | inr (inl c) ↦ rw (c.1, c.0) (omega)
+      | inr (inr (inl c)) ↦ rw (c.1, c.0) (omega)
+      | inr (inr (inr (inl c))) ↦ rw (c.1, c.0) (omega)
+      | inr (inr (inr (inr (inl c)))) ↦ rw (c.1, c.0) (omega)
+      | inr (inr (inr (inr (inr c)))) ↦ rw (c.1, c.0) (omega)
+    ]
+
+-- One more padding character.
+pub rep-snoc : (m p : ℕ) → replicate (suc m) p ≡ replicate m p ++ [ p ]
+unfolding replicate
+rep-snoc zero p = refl
+rep-snoc (suc m) p = ap (λ l. p ∷ l) (rep-snoc m p)
+
+-- A list with one more element.
+pub pre-gen-next :
+    (f : ℕ → ℕ) (pre out out2 : List ℕ) (x k k2 : ℕ) → out ≡ pre ++ gen f k → out2 ≡ out ++ [ x ] → x ≡ f k
+    → k2 ≡ k + 1 → out2 ≡ pre ++ gen f k2
+pre-gen-next f pre out out2 x k k2 eo e2 ex ek =
+    let e : k2 ≡ suc k = omega in
+    rw (e2, eo, ex, e, append_assoc pre (gen f k) [ f k ]) refl
+
+-- ---- ASCII text
+
+abbrev pub Below : List ℕ → Type 0
+Below l = (i : ℕ) → get_or l i 0 < 128
+
+pub below-append : (xs ys : List ℕ) → Below xs → Below ys → Below (xs ++ ys)
+below-append xs ys bx byes i =
+    let fits : (i < length xs) ⊎ (length xs ≤ i) = omega in
+    elim fits [
+      | inl small ↦ subst (λ x. x < 128) (sym (get_or-append xs ys 0 i small)) (bx i)
+      | inr large ↦ subst (λ x. x < 128) (sym (get_or-append_right xs ys 0 i large)) (byes (i - length xs))
+    ]
+
+pub below-one : (x : ℕ) → x < 128 → Below [ x ]
+below-one x lt zero = lt
+below-one x lt (suc i) = omega
+
+pub below-gen : (f : ℕ → ℕ) (n : ℕ) → ((j : ℕ) → f j < 128) → Below (gen f n)
+below-gen f zero h = λ i. omega
+below-gen f (suc n) h = below-append (gen f n) [ f n ] (below-gen f n h) (below-one (f n) (h n))
+
+pub below-take : (m : ℕ) (l : List ℕ) → Below l → Below (take m l)
+below-take m l h i =
+    let fits : (i < m) ⊎ (m ≤ i) = omega in
+    elim fits [
+      | inl small ↦ rw (get_or-take m l i 0 small) (h i)
+      | inr large ↦ rw (get_or-eq_default (take m l) 0 (omega (large, length-take m l))) (omega)
+    ]
+
+pub below-rep : (n p : ℕ) → p < 128 → Below (replicate n p)
+unfolding replicate get_or
+below-rep zero p lt i = omega
+below-rep (suc n) p lt zero = lt
+below-rep (suc n) p lt (suc i) = below-rep n p lt i
+
+pub below-utf8 : (text : List ℕ) → Below text → IsUtf8 text
+below-utf8 text below =
+    utf8_of_ascii text (λ i byte lt at.
+      let g : get_elem? text i ≡ some (get_or text i 0) = get_elem?-eq-get_or text 0 lt in
+      let same : get_or text i 0 ≡ byte = cc (g, at) in
+      subst (λ x. x < 128) same (below i))
+
+-- The text of an encoding whose characters are ASCII.
+pub chars-below : (syms : List ℕ) (b : ℕ) (msb : Bool) (l : List ℕ) (k : ℕ)
+    → ((v : ℕ) → v < 2 ^ b → get_or syms v 0 < 128) → Below (chars syms b msb l k)
+chars-below syms b msb l zero h = λ i. omega
+chars-below syms b msb l (suc k) h =
+    below-append (chars syms b msb l k) (block_chars syms b msb l k) (chars-below syms b msb l k h)
+      (below-take _ _ (below-gen _ (dec b) (λ j. h (symbol b msb l k j) (mod-lt _ (two-pow-pos b)))))
+
+pub encode-below : (syms : List ℕ) (b : ℕ) (msb : Bool) (pad : Option ℕ) (l : List ℕ)
+    → ((v : ℕ) → v < 2 ^ b → get_or syms v 0 < 128) → elim pad [ | None ↦ ⊤ | Some p ↦ p < 128 ]
+    → Below (encode syms b msb pad l)
+encode-below syms b msb None l h hp =
+    below-append _ [] (chars-below syms b msb l (nblocks b (length l)) h) (λ i. omega)
+encode-below syms b msb (Some p) l h hp =
+    below-append _ _ (chars-below syms b msb l (nblocks b (length l)) h) (below-rep _ p hp)
+
+-- A scan finds a place before its end.
+pub first-lt : (b : ℕ) (vals t : List ℕ) (s n j : ℕ) → first_bad b vals t s n ≡ Some j → j < n
+first-lt b vals t s zero j e = absurd (cc (e))
+first-lt b vals t s (suc n) j e = go (first_bad b vals t s n) refl (λ y ey. first-lt b vals t s n y ey)
+  where
+    go : (o : Option ℕ) → first_bad b vals t s n ≡ o → ((y : ℕ) → first_bad b vals t s n ≡ Some y → y < n) → j < suc n
+    go None eo rec =
+      let ej : j ≡ n = grind (e, eo) in
+      omega (ej)
+    go (Some y) eo rec =
+      let ey : y ≡ j = grind (e, eo) in
+      omega (ey, rec y eo)
+
+-- An error in a block is the error of the text.
+pub pad-stays : (b : ℕ) (msb ctb : Bool) (vals t : List ℕ) (k m : ℕ) (e : ℕ × DecodeKind)
+    → pad_blocks b msb ctb vals t k ≡ Err e → k ≤ m → pad_blocks b msb ctb vals t m ≡ Err e
+pad-stays b msb ctb vals t k zero e h le =
+    let q : k ≡ zero = omega (le) in
+    let h2 : pad_blocks b msb ctb vals t zero ≡ Err e = rw q at h in
+    absurd (cc (h2))
+pad-stays b msb ctb vals t k (suc m) e h le =
+    let cases : (k ≡ suc m) ⊎ (k ≤ m) = omega (le) in
+    elim cases [
+      | inl q ↦ subst (λ y. pad_blocks b msb ctb vals t y ≡ Err e) q h
+      | inr q ↦ grind (pad-stays b msb ctb vals t k m e h q)
+    ]
+
+-- An option that isn't `None`.
+pub not-none : (o : Option ℕ) → (o ≡ None → ⊥) → (j : ℕ) × (o ≡ Some j)
+not-none None h = absurd (h refl)
+not-none (Some j) h = (j, refl)
+
+-- A block whose padding leaves a number of symbols that no block ends with.
+pub pad-block-err : (b : ℕ) (msb ctb : Bool) (vals t : List ℕ) (k j size pos : ℕ)
+    → first_bad b vals t (dec b * k) (dec b) ≡ Some j → size ≡ dec b - pads vals t (dec b * k) (dec b)
+    → (size ≤ 0) ⊎ ((0 < size) × (b ≤ b * size % 8)) → pos ≡ dec b * k + size
+    → pad_block b msb ctb vals t k ≡ Err (pos, DecodeKind.Padding)
+pad-block-err b msb ctb vals t k j size pos fb sz bad ep =
+    elim bad [
+      | inl q ↦ rw (fb, ← sz, ep) (grind (q))
+      | inr q ↦ rw (fb, ← sz, ep) (grind (q.0, q.1))
+    ]
+
+-- A block with an error after blocks without one.
+pub pad-next-err : (b : ℕ) (msb ctb : Bool) (vals t : List ℕ) (k : ℕ) (w : List ℕ) (e : ℕ × DecodeKind)
+    → pad_blocks b msb ctb vals t k ≡ Ok w → pad_block b msb ctb vals t k ≡ Err e
+    → pad_blocks b msb ctb vals t (suc k) ≡ Err e
+pad-next-err b msb ctb vals t k w e h1 h2 = rw (h1, h2) refl
+
+-- What a padded text decodes to.
+pub decode-pad : (b : ℕ) (msb ctb : Bool) (pad : Option ℕ) (vals t : List ℕ) (x : ℕ)
+    → decode_len b (is_some pad) (length t) ≡ Ok x → is_some pad ≡ true
+    → decode b msb ctb pad vals t ≡ pad_blocks b msb ctb vals t (length t / dec b)
+decode-pad b msb ctb pad vals t x h1 h2 = rw (h1, h2) refl
+
+-- A block that is read as a part.
+pub pad-block-part : (b : ℕ) (msb ctb : Bool) (vals t : List ℕ) (k size : ℕ)
+    → ((first_bad b vals t (dec b * k) (dec b) ≡ None) × (size ≡ dec b))
+      ⊎ ((j : ℕ) × (first_bad b vals t (dec b * k) (dec b) ≡ Some j)
+          × (size ≡ dec b - pads vals t (dec b * k) (dec b)) × (0 < size) × (b * size % 8 < b))
+    → pad_block b msb ctb vals t k ≡ part b msb ctb vals t (dec b * k) size
+pad-block-part b msb ctb vals t k size h =
+    elim h [
+      | inl q ↦
+          rw q.1 (subst (λ o. sel o (part b msb ctb vals t (dec b * k) (dec b)) (pad_rest b msb ctb vals t k)
+                              ≡ part b msb ctb vals t (dec b * k) (dec b)) (sym q.0) refl)
+      | inr q ↦ rw (q.1, ← q.2) (grind (q.3, q.4))
+    ]
+
+-- What a part with an error gives.
+pub part-err : (sp : Result (List ℕ) (ℕ × DecodeKind)) (out1 out2 : List ℕ) (res : Result ⊤ DecodeError) (er : DecodeError)
+    → elim sp [
+        | Ok v ↦ (res ≡ Ok tt) × (out2 ≡ out1 ++ v)
+        | Err e ↦ elim res [ | Ok _ ↦ ⊥ | Err r ↦ (r.position, r.kind) ≡ e ]
+      ]
+    → res ≡ Err er → sp ≡ Err (er.position, er.kind)
+part-err (Ok v) out1 out2 res er h e = absurd (cc (h.0, e))
+part-err (Err x) out1 out2 res er h e = ap Err (sym (rw e at h))

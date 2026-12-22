@@ -1,0 +1,783 @@
+-- Copyright 2026 The data-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Decoding what was encoded gives the bytes back.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, length, ltb, min, not, take, true, ⊤,
+    inl, inr, ◌⊎◌, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.data_encoding.specs use
+    at, block_bytes, block_chars, bytes, chars, dec, decode, decode_len, enc, encode, first_bad, gen, horner, is_some,
+    nblocks, nbytes, ndblocks, nsym, pad_block, pad_blocks, pad_rest, pads, part, pick, sel, shift, symbol, trail_bad,
+    table, value, vat, with_pad, xblock, yblock
+from native.List use
+    get_or-set-ne, get_or-set_same, length-set, set, ext_get_or, get_or, get_or-append, get_or-replicate, length-replicate, replicate, get_or-append_right, get_or-eq_default, get_or-take, length-append, length-take,
+    take_of_length-le
+from std.List use append-nil
+from Rattle.data_encoding.types use DecodeKind
+from native.Nat use
+    mul_comm, mod-mod, mul-le-mul_left, dvd-mul_right, div-lt_self, mod-mod_of_dvd, mul-div_cancel, mul-mod_left, mul_assoc, pow-le-pow_right, div-eq_of_eq-mul_left,
+    div-add-mod', div-div-eq-div-mul, div-eq_of_lt, div-lt_iff_lt-mul, div-one, mod-eq_of_lt, mod-lt, mul-add-div_right,
+    mul-add-mod_self_right, mul-le-mul_right, mul-suc, mul-zero, pow-add, pow-suc, pow-succ', pow-zero
+from native.Bits use two-pow-pos
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- ---- Widths
+
+-- A fact for each of the six widths is a fact for every width.
+pub on-width : (P : ℕ → Type 0) (b : ℕ) → 1 ≤ b → b ≤ 6 → P 1 → P 2 → P 3 → P 4 → P 5 → P 6 → P b
+on-width P b l h p1 p2 p3 p4 p5 p6 =
+    let c : (b ≡ 1) ⊎ ((b ≡ 2) ⊎ ((b ≡ 3) ⊎ ((b ≡ 4) ⊎ ((b ≡ 5) ⊎ (b ≡ 6))))) = omega in
+    elim c [
+      | inl q ↦ subst P (sym q) p1
+      | inr (inl q) ↦ subst P (sym q) p2
+      | inr (inr (inl q)) ↦ subst P (sym q) p3
+      | inr (inr (inr (inl q))) ↦ subst P (sym q) p4
+      | inr (inr (inr (inr (inl q)))) ↦ subst P (sym q) p5
+      | inr (inr (inr (inr (inr q)))) ↦ subst P (sym q) p6
+    ]
+
+-- A block has as many bits in its bytes as in its symbols.
+pub block-bits : (b : ℕ) → 1 ≤ b → b ≤ 6 → (b * dec b ≡ 8 * enc b) × (1 ≤ enc b) × (enc b ≤ 5) × (dec b ≤ 8)
+block-bits b l h =
+    on-width (λ b. (b * dec b ≡ 8 * enc b) × (1 ≤ enc b) × (enc b ≤ 5) × (dec b ≤ 8)) b l h
+      (refl, omega, omega, omega) (refl, omega, omega, omega) (refl, omega, omega, omega)
+      (refl, omega, omega, omega) (refl, omega, omega, omega) (refl, omega, omega, omega)
+
+-- ---- Digits
+
+pub horner-ext : (B : ℕ) (f g : ℕ → ℕ) (n : ℕ) → ((i : ℕ) → i < n → f i ≡ g i) → horner B f n ≡ horner B g n
+horner-ext B f g zero h = refl
+horner-ext B f g (suc n) h = rw (horner-ext B f g n (λ i lt. h i (omega (lt))), h n (omega)) refl
+
+pub digit-below : (h p g B : ℕ) → h < p → g < B → h * B + g < p * B
+digit-below h p g B hp gB = omega (mul-le-mul_right {m = suc h} {n = p} B (omega (hp)))
+
+pub horner-below : (B : ℕ) (g : ℕ → ℕ) (n : ℕ) → ((i : ℕ) → i < n → g i < B) → horner B g n < B ^ n
+horner-below B g zero h = rw (pow-zero B) (omega)
+horner-below B g (suc n) h =
+    let below = horner-below B g n (λ i lt. h i (omega (lt))) in
+    rw (pow-suc B n) (digit-below (horner B g n) (B ^ n) (g n) B below (h n (omega)))
+
+-- `X / B` drops the last digit.
+pub div-step : (X B k : ℕ) → X / B ^ suc k ≡ X / B / B ^ k
+div-step X B k = rw (pow-succ' B k) (sym (div-div-eq-div-mul X B (B ^ k)))
+
+-- Each digit comes back.
+pub horner-digit : (B : ℕ) (g : ℕ → ℕ) (n i : ℕ) → 0 < B → ((j : ℕ) → j < n → g j < B) → i < n
+    → horner B g n / B ^ (n - 1 - i) % B ≡ g i
+horner-digit B g zero i pos h lt = absurd (omega (lt))
+horner-digit B g (suc n) i pos h lt =
+    let H = horner B g n in
+    let back : (H * B + g n) / B ≡ H =
+      mul-add-div_right pos H (g n) ∙ ap (λ y. H + y) (div-eq_of_lt (h n (omega))) ∙ omega in
+    let cases : (i ≡ n) ⊎ (i < n) = omega (lt) in
+    elim cases [
+      | inl q ↦
+          let e0 : suc n - 1 - i ≡ zero = omega (q) in
+          rw (e0, pow-zero B, div-one, mul-add-mod_self_right H B (g n), mod-eq_of_lt (h n (omega)), q) refl
+      | inr q ↦
+          let k = n - 1 - i in
+          let e0 : suc n - 1 - i ≡ suc k = omega (q) in
+          let rest = horner-digit B g n i pos (λ j lt2. h j (omega (lt2))) q in
+          rw (e0, div-step (H * B + g n) B k, back) rest
+    ]
+
+-- The digits of a number make it again.
+pub horner-digits : (B n X : ℕ) → 0 < B → X < B ^ n → horner B (λ i. X / B ^ (n - 1 - i) % B) n ≡ X
+horner-digits B zero X pos lt =
+    let z : X ≡ 0 = omega (rw (pow-zero B) at lt) in
+    sym z
+horner-digits B (suc n) X pos lt =
+    let low : X / B < B ^ n = (div-lt_iff_lt-mul pos).1 (rw (pow-suc B n) at lt) in
+    let same : (i : ℕ) → i < n → X / B ^ (suc n - 1 - i) % B ≡ X / B / B ^ (n - 1 - i) % B =
+      λ i q.
+        let e0 : suc n - 1 - i ≡ suc (n - 1 - i) = omega (q) in
+        rw (e0, div-step X B (n - 1 - i)) refl in
+    let head : horner B (λ i. X / B ^ (suc n - 1 - i) % B) n ≡ X / B =
+      horner-ext B _ _ n same ∙ horner-digits B n (X / B) pos low in
+    let e1 : suc n - 1 - n ≡ zero = omega in
+    rw (head, e1, pow-zero B, div-one) (div-add-mod' X B)
+
+-- `(a ^ b) ^ s ≡ a ^ (b * s)`.
+pub pow-pow : (a b s : ℕ) → (a ^ b) ^ s ≡ a ^ (b * s)
+pow-pow a b zero = rw (pow-zero (a ^ b), mul-zero b, pow-zero a) refl
+pow-pow a b (suc s) = rw (pow-suc (a ^ b) s, pow-pow a b s, mul-suc b s, pow-add a (b * s) b) refl
+
+-- ---- Places in a block
+
+pub shift-pick : (msb : Bool) (n j : ℕ) → j < n → shift msb n (pick msb n j) ≡ n - 1 - j
+shift-pick true n j lt = refl
+shift-pick false n j lt = refl
+
+pub pick-pick : (msb : Bool) (n p : ℕ) → p < n → pick msb n (pick msb n p) ≡ p
+pick-pick true n p lt = refl
+pick-pick false n p lt = omega (lt)
+
+pub pick-lt : (msb : Bool) (n p : ℕ) → p < n → pick msb n p < n
+pick-lt true n p lt = lt
+pick-lt false n p lt = omega (lt)
+
+
+-- ---- One block
+
+-- The number of a block, from its bytes `x`.
+abbrev pub xnum : Bool → ℕ → (ℕ → ℕ) → ℕ
+xnum msb e x = horner 256 (λ i. x (pick msb e i)) e
+
+pub xnum-below : (msb : Bool) (e : ℕ) (x : ℕ → ℕ) → ((i : ℕ) → i < e → x i < 256) → xnum msb e x < 2 ^ (8 * e)
+xnum-below msb e x h =
+    rw (sym (pow-pow 2 8 e)) (horner-below 256 _ e (λ i lt. h (pick msb e i) (pick-lt msb e i lt)))
+
+-- The symbols of a block make its number again, and its bytes come back from that number.
+pub block-back : (b : ℕ) (msb : Bool) (x : ℕ → ℕ) → 1 ≤ b → b ≤ 6 → ((i : ℕ) → i < enc b → x i < 256)
+    → (horner (2 ^ b) (λ j. xnum msb (enc b) x / 2 ^ (b * shift msb (dec b) (pick msb (dec b) j)) % 2 ^ b) (dec b)
+        ≡ xnum msb (enc b) x)
+      × ((p : ℕ) → p < enc b → xnum msb (enc b) x / 2 ^ (8 * shift msb (enc b) p) % 256 ≡ x p)
+block-back b msb x l h small =
+    let bb = block-bits b l h in
+    let X = xnum msb (enc b) x in
+    let below : X < (2 ^ b) ^ dec b = rw (pow-pow 2 b (dec b), bb.0) (xnum-below msb (enc b) x small) in
+    let digits : (j : ℕ) → j < dec b
+        → X / 2 ^ (b * shift msb (dec b) (pick msb (dec b) j)) % 2 ^ b ≡ X / (2 ^ b) ^ (dec b - 1 - j) % 2 ^ b =
+      λ j lt. rw (shift-pick msb (dec b) j lt, pow-pow 2 b (dec b - 1 - j)) refl in
+    let first = horner-ext (2 ^ b) _ _ (dec b) digits ∙ horner-digits (2 ^ b) (dec b) X (two-pow-pos b) below in
+    let second : (p : ℕ) → p < enc b → X / 2 ^ (8 * shift msb (enc b) p) % 256 ≡ x p =
+      λ p lt.
+        let i = pick msb (enc b) p in
+        let ilt = pick-lt msb (enc b) p lt in
+        let sp : shift msb (enc b) p ≡ enc b - 1 - i =
+          subst (λ y. shift msb (enc b) y ≡ enc b - 1 - i) (pick-pick msb (enc b) p lt)
+            (shift-pick msb (enc b) i ilt) in
+        let d = horner-digit 256 (λ i2. x (pick msb (enc b) i2)) (enc b) i omega
+          (λ j lt2. small (pick msb (enc b) j) (pick-lt msb (enc b) j lt2)) ilt in
+        let d2 : X / 256 ^ (enc b - 1 - i) % 256 ≡ x p = rw (pick-pick msb (enc b) p lt) at d in
+        rw (sp, sym (pow-pow 2 8 (enc b - 1 - i))) d2 in
+    (first, second)
+
+-- Digits that are 0 at the end multiply the number by a power of the base.
+pub horner-tail : (B : ℕ) (g : ℕ → ℕ) (m n : ℕ) → m ≤ n → ((i : ℕ) → m ≤ i → i < n → g i ≡ 0)
+    → horner B g n ≡ horner B g m * B ^ (n - m)
+horner-tail B g m zero le h =
+    let q : m ≡ zero = omega (le) in
+    rw q (omega)
+horner-tail B g m (suc n) le h =
+    let cases : (m ≡ suc n) ⊎ (m ≤ n) = omega (le) in
+    elim cases [
+      | inl q ↦
+          let e0 : suc n - m ≡ zero = omega (q) in
+          rw (e0, pow-zero B, q) (omega)
+      | inr q ↦
+          let e1 : suc n - m ≡ suc (n - m) = omega (q) in
+          let z : g n ≡ 0 = h n q (omega) in
+          let rest = horner-tail B g m n q (λ i a c. h i a (omega (c))) in
+          rw (e1, pow-suc B (n - m), rest, z) (omega (mul_assoc (horner B g m) (B ^ (n - m)) B))
+    ]
+
+-- Digits that are 0 at the start leave a smaller number.
+pub horner-head : (B : ℕ) (g : ℕ → ℕ) (a n : ℕ) → 0 < B → ((i : ℕ) → i < n → g i < B) → ((i : ℕ) → i < a → g i ≡ 0)
+    → horner B g n < B ^ (n - a)
+horner-head B g a zero pos small h =
+    let one : B ^ zero ≤ B ^ (zero - a) = pow-le-pow_right {n = B} pos {i = zero} {j = zero - a} (omega) in
+    omega (rw (pow-zero B) at one)
+horner-head B g a (suc n) pos small h =
+    let rest = horner-head B g a n pos (λ i lt. small i (omega (lt))) h in
+    let cases : (suc n ≤ a) ⊎ (a ≤ n) = omega in
+    elim cases [
+      | inl q ↦
+          let e0 : suc n - a ≡ zero = omega (q) in
+          let e1 : n - a ≡ zero = omega (q) in
+          let z : g n ≡ 0 = h n (omega (q)) in
+          let r0 : horner B g n < 1 = rw (e1, pow-zero B) at rest in
+          let hz : horner B g n ≡ 0 = omega (r0) in
+          rw (e0, pow-zero B, hz, z) (omega)
+      | inr q ↦
+          let e1 : suc n - a ≡ suc (n - a) = omega (q) in
+          rw (e1, pow-suc B (n - a)) (digit-below (horner B g n) (B ^ (n - a)) (g n) B rest (small n (omega)))
+    ]
+
+-- The places of the bits past the bytes, for each width.
+pub past-bits : (b : ℕ) → 1 ≤ b → b ≤ 6 → (m q c : ℕ) → m ≤ enc b → q < dec b → c ≤ b → 8 * m + c ≤ b * q + b
+    → b * (dec b - 1 - q) + c ≤ 8 * (enc b - m)
+past-bits b l h =
+    on-width (λ b. (m q c : ℕ) → m ≤ enc b → q < dec b → c ≤ b → 8 * m + c ≤ b * q + b
+                     → b * (dec b - 1 - q) + c ≤ 8 * (enc b - m)) b l h
+      (λ m q c a1 a2 a3 a4. omega) (λ m q c a1 a2 a3 a4. omega) (λ m q c a1 a2 a3 a4. omega)
+      (λ m q c a1 a2 a3 a4. omega) (λ m q c a1 a2 a3 a4. omega) (λ m q c a1 a2 a3 a4. omega)
+
+-- `Y * 2 ^ A`, read from bit `C` on, has its first `c` bits 0 when `C + c ≤ A`.
+pub low-zero : (Y A C b c : ℕ) → C + c ≤ A → c ≤ b → Y * 2 ^ A / 2 ^ C % 2 ^ b % 2 ^ c ≡ 0
+low-zero Y A C b c le cb =
+    let pb : 2 ^ b ≡ 2 ^ c * 2 ^ (b - c) = ap (λ y. 2 ^ y) (omega (cb)) ∙ pow-add 2 c (b - c) in
+    let pa : 2 ^ A ≡ 2 ^ (A - C - c) * 2 ^ c * 2 ^ C =
+      ap (λ y. 2 ^ y) (omega (le)) ∙ pow-add 2 (A - C - c + c) C ∙ ap (λ y. y * 2 ^ C) (pow-add 2 (A - C - c) c) in
+    let w : Y * 2 ^ A ≡ Y * 2 ^ (A - C - c) * 2 ^ c * 2 ^ C =
+      ap (λ y. Y * y) pa ∙ omega (mul_assoc Y (2 ^ (A - C - c) * 2 ^ c) (2 ^ C), mul_assoc Y (2 ^ (A - C - c)) (2 ^ c)) in
+    let d : Y * 2 ^ A / 2 ^ C ≡ Y * 2 ^ (A - C - c) * 2 ^ c =
+      ap (λ y. y / 2 ^ C) w ∙ mul-div_cancel (Y * 2 ^ (A - C - c) * 2 ^ c) (two-pow-pos C) in
+    let mm : Y * 2 ^ A / 2 ^ C % 2 ^ b % 2 ^ c ≡ Y * 2 ^ A / 2 ^ C % 2 ^ c =
+      mod-mod_of_dvd (2 ^ c) (Y * 2 ^ A / 2 ^ C) (rw pb (dvd-mul_right (2 ^ c) (2 ^ (b - c)))) in
+    mm ∙ ap (λ y. y % 2 ^ c) d ∙ mul-mod_left (Y * 2 ^ (A - C - c)) (2 ^ c)
+
+-- A number below `2 ^ A`, read from bit `C` on, has its bits from `b - c` on 0 when `A ≤ C + b - c`.
+pub high-zero : (X A C b c : ℕ) → X < 2 ^ A → A ≤ C + (b - c) → c ≤ b → X / 2 ^ C % 2 ^ b / 2 ^ (b - c) % 2 ^ c ≡ 0
+high-zero X A C b c lt le cb =
+    let up : 2 ^ A ≤ 2 ^ (b - c) * 2 ^ C =
+      rw (sym (pow-add 2 (b - c) C)) (pow-le-pow_right {n = 2} omega {i = A} {j = b - c + C} (omega (le))) in
+    let y : X / 2 ^ C < 2 ^ (b - c) = (div-lt_iff_lt-mul (two-pow-pos C)).1 (omega (lt, up)) in
+    let yb : 2 ^ (b - c) ≤ 2 ^ b = pow-le-pow_right {n = 2} omega {i = b - c} {j = b} (omega) in
+    rw (mod-eq_of_lt {n = X / 2 ^ C} {m = 2 ^ b} (omega (y, yb)), div-eq_of_lt y) (mod-eq_of_lt (two-pow-pos c))
+
+-- In a block whose bytes from `m` on are 0, the bits of the symbol `q` that the trailing check looks at are 0.
+pub bits-zero : (b : ℕ) (msb : Bool) (x : ℕ → ℕ) (m q c : ℕ) → 1 ≤ b → b ≤ 6 → ((i : ℕ) → i < enc b → x i < 256)
+    → ((i : ℕ) → m ≤ i → i < enc b → x i ≡ 0) → m ≤ enc b → q < dec b → c ≤ b → 8 * m + c ≤ b * q + b
+    → cond msb (xnum msb (enc b) x / 2 ^ (b * shift msb (dec b) q) % 2 ^ b % 2 ^ c)
+        (xnum msb (enc b) x / 2 ^ (b * shift msb (dec b) q) % 2 ^ b / 2 ^ (b - c) % 2 ^ c) ≡ 0
+bits-zero b true x m q c l h small z me qd cb bits =
+    let Y = horner 256 x m in
+    let tq : xnum true (enc b) x ≡ Y * 2 ^ (8 * (enc b - m)) =
+      horner-tail 256 x m (enc b) me (λ i a c2. z i a c2) ∙ ap (λ p. Y * p) (pow-pow 2 8 (enc b - m)) in
+    subst (λ X. X / 2 ^ (b * (dec b - 1 - q)) % 2 ^ b % 2 ^ c ≡ 0) (sym tq)
+      (low-zero Y (8 * (enc b - m)) (b * (dec b - 1 - q)) b c (past-bits b l h m q c me qd cb bits) cb)
+bits-zero b false x m q c l h small z me qd cb bits =
+    let g : ℕ → ℕ = λ i. x (enc b - 1 - i) in
+    let lt0 : horner 256 g (enc b) < 256 ^ (enc b - (enc b - m)) =
+      horner-head 256 g (enc b - m) (enc b) omega (λ i lt. small (enc b - 1 - i) (omega (lt)))
+        (λ i lt. z (enc b - 1 - i) (omega (lt)) (omega (lt))) in
+    let e0 : enc b - (enc b - m) ≡ m = omega (me) in
+    let lt : xnum false (enc b) x < 2 ^ (8 * m) = rw (e0, pow-pow 2 8 m) at lt0 in
+    high-zero (xnum false (enc b) x) (8 * m) (b * q) b c lt (omega (bits, cb)) cb
+
+-- ---- The text of a whole input
+
+pub length-gen : (f : ℕ → ℕ) (n : ℕ) → length (gen f n) ≡ n
+length-gen f zero = refl
+length-gen f (suc n) = length-append (gen f n) [ f n ] ∙ omega (length-gen f n)
+
+pub get_or-gen : (f : ℕ → ℕ) (n k : ℕ) → k < n → get_or (gen f n) k 0 ≡ f k
+get_or-gen f zero k lt = absurd (omega (lt))
+get_or-gen f (suc n) k lt =
+    let cases : (k < n) ⊎ (k ≡ n) = omega (lt) in
+    elim cases [
+      | inl q ↦ get_or-append (gen f n) [ f n ] 0 k (rw (length-gen f n) q) ∙ get_or-gen f n k q
+      | inr q ↦
+          let r = get_or-append_right (gen f n) [ f n ] 0 k (rw (length-gen f n, q) (omega)) in
+          let z : k - length (gen f n) ≡ zero = rw (length-gen f n) (omega (q)) in
+          rw (z) at r ∙ ap f (sym q)
+    ]
+
+-- The text of the first `K` blocks is as long as it can be, up to `N` characters.
+pub length-chars : (syms : List ℕ) (b : ℕ) (msb : Bool) (l : List ℕ) (K : ℕ)
+    → length (chars syms b msb l K) ≡ min (nsym b (length l)) (dec b * K)
+length-chars syms b msb l zero = omega (mul-zero (dec b))
+length-chars syms b msb l (suc K) =
+    let N = nsym b (length l) in
+    let f : ℕ → ℕ = λ j. get_or syms (symbol b msb l K j) 0 in
+    let lb : length (block_chars syms b msb l K) ≡ min (min (dec b) (N - dec b * K)) (dec b) =
+      length-take (min (dec b) (N - dec b * K)) (gen f (dec b)) ∙ ap (λ y. min (min (dec b) (N - dec b * K)) y) (length-gen f (dec b)) in
+    length-append (chars syms b msb l K) (block_chars syms b msb l K)
+      ∙ omega (length-chars syms b msb l K, lb, mul-suc (dec b) K)
+
+-- The character at place `q` of the block `k`.
+pub chars-at : (syms : List ℕ) (b : ℕ) (msb : Bool) (l : List ℕ) (K k q : ℕ) → k < K
+    → q < min (dec b) (nsym b (length l) - dec b * k)
+    → get_or (chars syms b msb l K) (dec b * k + q) 0 ≡ get_or syms (symbol b msb l k q) 0
+chars-at syms b msb l zero k q lt ql = absurd (omega (lt))
+chars-at syms b msb l (suc K) k q lt ql =
+    let N = nsym b (length l) in
+    let lc = length-chars syms b msb l K in
+    let cases : (k < K) ⊎ (k ≡ K) = omega (lt) in
+    elim cases [
+      | inl c ↦
+          let up : dec b * suc k ≤ dec b * K = mul-le-mul_left (dec b) (omega (c)) in
+          let inside : dec b * k + q < length (chars syms b msb l K) = omega (lc, up, mul-suc (dec b) k, ql) in
+          get_or-append (chars syms b msb l K) (block_chars syms b msb l K) 0 (dec b * k + q) inside
+            ∙ chars-at syms b msb l K k q c ql
+      | inr c ↦
+          let f : ℕ → ℕ = λ j. get_or syms (symbol b msb l K j) 0 in
+          let ql2 : q < min (dec b) (N - dec b * K) = rw c at ql in
+          let len : length (chars syms b msb l K) ≡ dec b * k = rw (c) (omega (lc, ql2)) in
+          let r = get_or-append_right (chars syms b msb l K) (block_chars syms b msb l K) 0 (dec b * k + q) (omega (len)) in
+          let z : dec b * k + q - length (chars syms b msb l K) ≡ q = omega (len) in
+          let inb : get_or (block_chars syms b msb l K) q 0 ≡ f q =
+            get_or-take (min (dec b) (N - dec b * K)) (gen f (dec b)) q 0 (rw c at ql) ∙ get_or-gen f (dec b) q (omega (ql)) in
+          rw (z) at r ∙ inb ∙ ap (λ y. get_or syms (symbol b msb l y q) 0) (sym c)
+    ]
+
+-- ---- Counts, for each width
+
+abbrev pub counts : ℕ → Type 0
+counts b = (n : ℕ)
+    → (nsym b n ≤ dec b * nblocks b n) × (ndblocks b (nsym b n) ≡ nblocks b n) × (nbytes b (nsym b n) ≡ n)
+      × (b * nsym b n % 8 < b) × (n ≤ enc b * nblocks b n)
+      × ((p : ℕ) → p < nsym b n → (p / dec b < nblocks b n) × (p % dec b < min (dec b) (nsym b n - dec b * (p / dec b)))
+           × (dec b * (p / dec b) + p % dec b ≡ p))
+      × ((k q : ℕ) → q < dec b → nsym b n ≤ dec b * k + q → (n - enc b * k ≤ enc b) × (8 * (n - enc b * k) ≤ b * q))
+      × (0 < nsym b n → (n - enc b * ((nsym b n - 1) / dec b) ≤ enc b)
+           × (8 * (n - enc b * ((nsym b n - 1) / dec b)) + b * nsym b n % 8 ≤ b * ((nsym b n - 1) % dec b) + b)
+           × (b * nsym b n % 8 ≤ b))
+
+pub all-counts : (b : ℕ) → 1 ≤ b → b ≤ 6 → counts b
+all-counts b l h =
+    on-width counts b l h
+      (λ n. (omega, omega, omega, omega, omega, λ p lt. (omega, omega, omega), λ k q a c. (omega, omega), λ pos. (omega, omega, omega)))
+      (λ n. (omega, omega, omega, omega, omega, λ p lt. (omega, omega, omega), λ k q a c. (omega, omega), λ pos. (omega, omega, omega)))
+      (λ n. (omega, omega, omega, omega, omega, λ p lt. (omega, omega, omega), λ k q a c. (omega, omega), λ pos. (omega, omega, omega)))
+      (λ n. (omega, omega, omega, omega, omega, λ p lt. (omega, omega, omega), λ k q a c. (omega, omega), λ pos. (omega, omega, omega)))
+      (λ n. (omega, omega, omega, omega, omega, λ p lt. (omega, omega, omega), λ k q a c. (omega, omega), λ pos. (omega, omega, omega)))
+      (λ n. (omega, omega, omega, omega, omega, λ p lt. (omega, omega, omega), λ k q a c. (omega, omega), λ pos. (omega, omega, omega)))
+
+-- ---- Decoding a text without padding
+
+pub gen-ext : (f g : ℕ → ℕ) (n : ℕ) → ((k : ℕ) → k < n → f k ≡ g k) → gen f n ≡ gen g n
+gen-ext f g zero h = refl
+gen-ext f g (suc n) h = rw (gen-ext f g n (λ k lt. h k (omega (lt))), h n (omega)) refl
+
+pub first-none-all : (b : ℕ) (vals t : List ℕ) (s n : ℕ) → ((j : ℕ) → j < n → value vals (get_or t (s + j) 0) < 2 ^ b)
+    → first_bad b vals t s n ≡ None
+first-none-all b vals t s zero h = refl
+first-none-all b vals t s (suc n) h =
+    let r = first-none-all b vals t s n (λ j lt. h j (omega (lt))) in
+    let lt = h n (omega) in
+    rw r (grind (lt))
+
+pub and-last : (a b c d : Bool) → d ≡ false → (a && b && c && d) ≡ false
+and-last a b c d e = rw e (grind)
+
+pub and-third : (a b c d : Bool) → c ≡ false → (a && b && c && d) ≡ false
+and-third a b c d e = rw e (grind)
+
+pub whole-zero : (msb : Bool) (S B : ℕ) → cond msb (S % 2 ^ B % 2 ^ B) (S % 2 ^ B / 2 ^ (B - B) % 2 ^ B) ≡ 0
+    → S % 2 ^ B ≡ 0
+whole-zero true S B e = rw (mod-mod S (2 ^ B)) at e
+whole-zero false S B e =
+    let z : B - B ≡ zero = omega in
+    rw (z, div-one, mod-mod S (2 ^ B)) at e
+
+-- A list is its first `e * K` elements, then the next block of at most `e`.
+pub take-step : (l : List ℕ) (e K : ℕ)
+    → take (e * K) l ++ take (min e (length l - e * K)) (gen (λ p. at l (e * K + p)) e) ≡ take (e * suc K) l
+take-step l e K =
+    let n = length l in
+    let f : ℕ → ℕ = λ p. at l (e * K + p) in
+    let A = take (e * K) l in
+    let Bk = take (min e (n - e * K)) (gen f e) in
+    let la : length A ≡ min (e * K) n = length-take (e * K) l in
+    let lb : length Bk ≡ min (min e (n - e * K)) e =
+      length-take (min e (n - e * K)) (gen f e) ∙ ap (λ y. min (min e (n - e * K)) y) (length-gen f e) in
+    let lr : length (take (e * suc K) l) ≡ min (e * suc K) n = length-take (e * suc K) l in
+    let ms = mul-suc e K in
+    ext_get_or 0 (A ++ Bk) (take (e * suc K) l)
+      (length-append A Bk ∙ omega (la, lb, lr, ms))
+      (λ i lt.
+        let li : i < min (e * suc K) n = omega (lt, length-append A Bk, la, lb, ms) in
+        let right : get_or (take (e * suc K) l) i 0 ≡ get_or l i 0 = get_or-take (e * suc K) l i 0 (omega (li)) in
+        let cases : (i < e * K) ⊎ (e * K ≤ i) = omega in
+        elim cases [
+          | inl c ↦
+              get_or-append A Bk 0 i (omega (la, li, c)) ∙ get_or-take (e * K) l i 0 c ∙ sym right
+          | inr c ↦
+              let r = get_or-append_right A Bk 0 i (omega (la, c)) in
+              let z : i - length A ≡ i - e * K = ap (λ y. i - y) (la ∙ omega (li, c)) in
+              let inb : get_or Bk (i - e * K) 0 ≡ f (i - e * K) =
+                get_or-take (min e (n - e * K)) (gen f e) (i - e * K) 0 (omega (li, c, ms))
+                  ∙ get_or-gen f e (i - e * K) (omega (li, c, ms)) in
+              let back : f (i - e * K) ≡ get_or l i 0 = ap (λ y. get_or l y 0) (omega (c)) in
+              rw z at r ∙ inb ∙ back ∙ sym right
+        ])
+
+-- The value read back at each place of the text.
+pub text-value : (syms vals : List ℕ) (b : ℕ) (msb : Bool) (l : List ℕ) → 1 ≤ b → b ≤ 6
+    → ((v : ℕ) → v < 2 ^ b → value vals (get_or syms v 0) ≡ v) → (p : ℕ) → p < nsym b (length l)
+    → value vals (get_or (chars syms b msb l (nblocks b (length l))) p 0) ≡ symbol b msb l (p / dec b) (p % dec b)
+text-value syms vals b msb l lo hi hv p lt =
+    let F = (all-counts b lo hi (length l)).5 p lt in
+    let at0 = chars-at syms b msb l (nblocks b (length l)) (p / dec b) (p % dec b) F.0 F.1 in
+    let at1 : get_or (chars syms b msb l (nblocks b (length l))) p 0 ≡ get_or syms (symbol b msb l (p / dec b) (p % dec b)) 0 =
+      ap (λ i. get_or (chars syms b msb l (nblocks b (length l))) i 0) (sym F.2) ∙ at0 in
+    ap (value vals) at1 ∙ hv (symbol b msb l (p / dec b) (p % dec b)) (mod-lt _ (two-pow-pos b))
+
+-- The number of each block read back is the number of the block of the bytes.
+pub yblock-x : (syms vals : List ℕ) (b : ℕ) (msb : Bool) (l : List ℕ) → 1 ≤ b → b ≤ 6
+    → ((i : ℕ) → get_or l i 0 < 256) → ((v : ℕ) → v < 2 ^ b → value vals (get_or syms v 0) ≡ v)
+    → (k : ℕ) → k < nblocks b (length l)
+    → yblock b msb vals (chars syms b msb l (nblocks b (length l))) 0 (nsym b (length l)) k ≡ xblock b msb l k
+yblock-x syms vals b msb l lo hi hb hv k kl =
+    let n = length l in
+    let N = nsym b n in
+    let t = chars syms b msb l (nblocks b n) in
+    let cs = all-counts b lo hi n in
+    let x : ℕ → ℕ = λ p. at l (enc b * k + p) in
+    let each : (j : ℕ) → j < dec b → vat vals t 0 N (dec b * k + pick msb (dec b) j)
+        ≡ xblock b msb l k / 2 ^ (b * shift msb (dec b) (pick msb (dec b) j)) % 2 ^ b =
+      λ j jl.
+        let q = pick msb (dec b) j in
+        let ql = pick-lt msb (dec b) j jl in
+        let cases : (dec b * k + q < N) ⊎ (N ≤ dec b * k + q) = omega in
+        elim cases [
+          | inl c ↦
+              let c1 : ltb (dec b * k + q) N ≡ true = grind (c) in
+              let ch = chars-at syms b msb l (nblocks b n) k q kl (omega (c, ql)) in
+              let c2 : get_or t (0 + (dec b * k + q)) 0 ≡ get_or syms (symbol b msb l k q) 0 =
+                ap (λ i. get_or t i 0) (omega) ∙ ch in
+              rw (c1, c2, hv (symbol b msb l k q) (mod-lt _ (two-pow-pos b))) refl
+          | inr c ↦
+              let c1 : ltb (dec b * k + q) N ≡ false = grind (c) in
+              let F = cs.6 k q ql c in
+              let bz = bits-zero b msb x (n - enc b * k) q b lo hi (λ i lt. hb (enc b * k + i))
+                (λ i mi il. get_or-eq_default l 0 (omega (mi))) F.0 ql (omega) (omega (F.1)) in
+              rw c1 (sym (whole-zero msb (xblock b msb l k / 2 ^ (b * shift msb (dec b) q)) b bz))
+        ] in
+    horner-ext (2 ^ b) _ _ (dec b) each ∙ (block-back b msb x lo hi (λ i lt. hb (enc b * k + i))).0
+
+-- The bytes of each block read back.
+pub block-bytes-x : (syms vals : List ℕ) (b : ℕ) (msb : Bool) (l : List ℕ) → 1 ≤ b → b ≤ 6
+    → ((i : ℕ) → get_or l i 0 < 256) → ((v : ℕ) → v < 2 ^ b → value vals (get_or syms v 0) ≡ v)
+    → (k : ℕ) → k < nblocks b (length l)
+    → block_bytes b msb vals (chars syms b msb l (nblocks b (length l))) 0 (nsym b (length l)) k
+        ≡ take (min (enc b) (length l - enc b * k)) (gen (λ p. at l (enc b * k + p)) (enc b))
+block-bytes-x syms vals b msb l lo hi hb hv k kl =
+    let x : ℕ → ℕ = λ p. at l (enc b * k + p) in
+    let bk = (block-back b msb x lo hi (λ i lt. hb (enc b * k + i))).1 in
+    rw ((all-counts b lo hi (length l)).2, yblock-x syms vals b msb l lo hi hb hv k kl)
+      (ap (λ g. take (min (enc b) (length l - enc b * k)) g) (gen-ext _ _ (enc b) bk))
+
+-- The bytes of the first `K` blocks read back.
+pub bytes-take : (syms vals : List ℕ) (b : ℕ) (msb : Bool) (l : List ℕ) → 1 ≤ b → b ≤ 6
+    → ((i : ℕ) → get_or l i 0 < 256) → ((v : ℕ) → v < 2 ^ b → value vals (get_or syms v 0) ≡ v)
+    → (K : ℕ) → K ≤ nblocks b (length l)
+    → bytes b msb vals (chars syms b msb l (nblocks b (length l))) 0 (nsym b (length l)) K ≡ take (enc b * K) l
+bytes-take syms vals b msb l lo hi hb hv zero le = rw (mul-zero (enc b)) refl
+bytes-take syms vals b msb l lo hi hb hv (suc K) le =
+    rw (bytes-take syms vals b msb l lo hi hb hv K (omega (le)), block-bytes-x syms vals b msb l lo hi hb hv K (omega (le)))
+      (take-step l (enc b) K)
+
+-- The trailing check passes on a text that was written.
+pub trail-written : (syms vals : List ℕ) (b : ℕ) (msb ctb : Bool) (l : List ℕ) → 1 ≤ b → b ≤ 6
+    → ((i : ℕ) → get_or l i 0 < 256) → ((v : ℕ) → v < 2 ^ b → value vals (get_or syms v 0) ≡ v)
+    → trail_bad b msb ctb vals (chars syms b msb l (nblocks b (length l))) 0 (nsym b (length l)) ≡ false
+trail-written syms vals b msb ctb l lo hi hb hv =
+    let n = length l in
+    let N = nsym b n in
+    let t = chars syms b msb l (nblocks b n) in
+    let cs = all-counts b lo hi n in
+    let r = b * N % 8 in
+    let cases : (r ≡ 0) ⊎ (0 < r) = omega in
+    elim cases [
+      | inl c ↦ and-third ctb _ _ _ (rw c refl)
+      | inr c ↦
+          let np : 0 < N =
+            let z : (N ≡ 0) ⊎ (0 < N) = omega in
+            elim z [
+              | inl q ↦
+                  let rr : r ≡ b * 0 % 8 = ap (λ y. b * y % 8) q in
+                  absurd (omega (c, rr ∙ ap (λ y. y % 8) (mul-zero b)))
+              | inr q ↦ q
+            ] in
+          let F = cs.7 np in
+          let p = N - 1 in
+          let k = p / dec b in
+          let q = p % dec b in
+          let G = cs.5 p (omega (np)) in
+          let v0 : value vals (get_or t (0 + N - 1) 0) ≡ symbol b msb l k q =
+            ap (λ i. value vals (get_or t i 0)) (omega) ∙ text-value syms vals b msb l lo hi hv p (omega (np)) in
+          let x : ℕ → ℕ = λ i. at l (enc b * k + i) in
+          let bz = bits-zero b msb x (n - enc b * k) q r lo hi (λ i lt. hb (enc b * k + i))
+            (λ i mi il. get_or-eq_default l 0 (omega (mi))) F.0 (omega (G.1)) F.2 F.1 in
+          and-last ctb _ _ _ (rw (v0, bz) refl)
+    ]
+
+-- Decoding what was written without padding gives the bytes back.
+pub decode-encode-nopad : (syms vals : List ℕ) (b : ℕ) (msb ctb : Bool) (l : List ℕ) → 1 ≤ b → b ≤ 6
+    → ((i : ℕ) → get_or l i 0 < 256) → ((v : ℕ) → v < 2 ^ b → value vals (get_or syms v 0) ≡ v)
+    → decode b msb ctb None vals (encode syms b msb None l) ≡ Ok l
+decode-encode-nopad syms vals b msb ctb l lo hi hb hv =
+    let n = length l in
+    let N = nsym b n in
+    let E = nblocks b n in
+    let t = chars syms b msb l E in
+    let cs = all-counts b lo hi n in
+    let te : encode syms b msb None l ≡ t = append-nil t in
+    let len : length t ≡ N = length-chars syms b msb l E ∙ omega (cs.0) in
+    let dl : b * N % 8 / b ≡ 0 = div-eq_of_lt cs.3 in
+    let fb : first_bad b vals t 0 N ≡ None =
+      first-none-all b vals t 0 N (λ j lt.
+        let ix : 0 + j ≡ j = omega in
+        let v : value vals (get_or t (0 + j) 0) ≡ symbol b msb l (j / dec b) (j % dec b) =
+          ap (λ i. value vals (get_or t i 0)) ix ∙ text-value syms vals b msb l lo hi hv j lt in
+        rw v (mod-lt _ (two-pow-pos b))) in
+    let tr = trail-written syms vals b msb ctb l lo hi hb hv in
+    let all : bytes b msb vals t 0 N E ≡ l =
+      bytes-take syms vals b msb l lo hi hb hv E (omega) ∙ take_of_length-le l (cs.4) in
+    let main : decode b msb ctb None vals t ≡ Ok l = rw (len, dl, fb, tr, cs.1, all) refl in
+    subst (λ T. decode b msb ctb None vals T ≡ Ok l) (sym te) main
+
+-- ---- Decoding a text with padding
+
+-- The symbols of the block `k`.
+abbrev pub cnt : ℕ → ℕ → ℕ → ℕ
+cnt b n k = min (dec b) (nsym b n - dec b * k)
+
+abbrev pub bcounts : ℕ → Type 0
+bcounts b = (n : ℕ)
+    → (dec b * nblocks b n % dec b ≡ 0) × (dec b * nblocks b n / dec b ≡ nblocks b n)
+      × ((k : ℕ) → k < nblocks b n
+           → (0 < cnt b n k) × (b * cnt b n k % 8 < b) × (ndblocks b (cnt b n k) ≡ 1)
+             × (nbytes b (cnt b n k) ≡ min (enc b) (n - enc b * k))
+             × ((q : ℕ) → q < dec b → cnt b n k ≤ q → 8 * min (enc b) (n - enc b * k) ≤ b * q)
+             × (min (enc b) (n - enc b * k) ≤ enc b)
+             × (8 * min (enc b) (n - enc b * k) + b * cnt b n k % 8 ≤ b * (cnt b n k - 1) + b)
+             × (dec b * k + cnt b n k ≤ nsym b n) × ((cnt b n k < dec b) → dec b * k + cnt b n k ≡ nsym b n)
+             × (dec b * k + dec b ≤ dec b * nblocks b n))
+
+pub all-bcounts : (b : ℕ) → 1 ≤ b → b ≤ 6 → bcounts b
+all-bcounts b l h =
+    on-width bcounts b l h
+      (λ n. (omega, omega, λ k kl. (omega, omega, omega, omega, λ q a c. omega, omega, omega, omega, λ c. omega, omega)))
+      (λ n. (omega, omega, λ k kl. (omega, omega, omega, omega, λ q a c. omega, omega, omega, omega, λ c. omega, omega)))
+      (λ n. (omega, omega, λ k kl. (omega, omega, omega, omega, λ q a c. omega, omega, omega, omega, λ c. omega, omega)))
+      (λ n. (omega, omega, λ k kl. (omega, omega, omega, omega, λ q a c. omega, omega, omega, omega, λ c. omega, omega)))
+      (λ n. (omega, omega, λ k kl. (omega, omega, omega, omega, λ q a c. omega, omega, omega, omega, λ c. omega, omega)))
+      (λ n. (omega, omega, λ k kl. (omega, omega, omega, omega, λ q a c. omega, omega, omega, omega, λ c. omega, omega)))
+
+-- A part that holds the symbols of the block `k` reads back as its bytes.
+pub part-block : (vals T : List ℕ) (b : ℕ) (msb ctb : Bool) (l : List ℕ) (k : ℕ) → 1 ≤ b → b ≤ 6
+    → ((i : ℕ) → get_or l i 0 < 256) → k < nblocks b (length l)
+    → ((q : ℕ) → q < cnt b (length l) k → value vals (get_or T (dec b * k + q) 0) ≡ symbol b msb l k q)
+    → part b msb ctb vals T (dec b * k) (cnt b (length l) k)
+        ≡ Ok (take (min (enc b) (length l - enc b * k)) (gen (λ p. at l (enc b * k + p)) (enc b)))
+part-block vals T b msb ctb l k lo hi hb kl hT =
+    let n = length l in
+    let c = cnt b n k in
+    let P = (all-bcounts b lo hi n).2 k kl in
+    let m = min (enc b) (n - enc b * k) in
+    let x : ℕ → ℕ = λ p. at l (enc b * k + p) in
+    let small : (i : ℕ) → i < enc b → x i < 256 = λ i lt. hb (enc b * k + i) in
+    let zero : (i : ℕ) → m ≤ i → i < enc b → x i ≡ 0 = λ i mi il. get_or-eq_default l 0 (omega (mi, il)) in
+    let fb : first_bad b vals T (dec b * k) c ≡ None =
+      first-none-all b vals T (dec b * k) c (λ j lt. rw (hT j lt) (mod-lt _ (two-pow-pos b))) in
+    let r = b * c % 8 in
+    let tr : trail_bad b msb ctb vals T (dec b * k) c ≡ false =
+      let cases : (r ≡ 0) ⊎ (0 < r) = omega in
+      elim cases [
+        | inl c0 ↦ and-third ctb _ _ _ (rw c0 refl)
+        | inr c0 ↦
+            let v0 : value vals (get_or T (dec b * k + c - 1) 0) ≡ symbol b msb l k (c - 1) =
+              ap (λ i. value vals (get_or T i 0)) (omega (P.0)) ∙ hT (c - 1) (omega (P.0)) in
+            let bz = bits-zero b msb x m (c - 1) r lo hi small zero P.5 (omega (P.0)) (omega (P.1)) P.6 in
+            and-last ctb _ _ _ (rw (v0, bz) refl)
+      ] in
+    let each : (j : ℕ) → j < dec b → vat vals T (dec b * k) c (dec b * 0 + pick msb (dec b) j)
+        ≡ xblock b msb l k / 2 ^ (b * shift msb (dec b) (pick msb (dec b) j)) % 2 ^ b =
+      λ j jl.
+        let q = pick msb (dec b) j in
+        let ql = pick-lt msb (dec b) j jl in
+        let iq : dec b * 0 + q ≡ q = omega (mul-zero (dec b)) in
+        let moved = ap (λ i. vat vals T (dec b * k) c i) iq in
+        let cases : (q < c) ⊎ (c ≤ q) = omega in
+        elim cases [
+          | inl cq ↦
+              let c1 : ltb q c ≡ true = grind (cq) in
+              moved ∙ rw (c1, hT q cq) refl
+          | inr cq ↦
+              let c1 : ltb q c ≡ false = grind (cq) in
+              let bz = bits-zero b msb x m q b lo hi small zero P.5 ql (omega) (omega (P.4 q ql cq)) in
+              moved ∙ rw c1 (sym (whole-zero msb (xblock b msb l k / 2 ^ (b * shift msb (dec b) q)) b bz))
+        ] in
+    let bk = block-back b msb x lo hi small in
+    let yb : yblock b msb vals T (dec b * k) c 0 ≡ xblock b msb l k = horner-ext (2 ^ b) _ _ (dec b) each ∙ bk.0 in
+    let len : min (enc b) (nbytes b c - enc b * 0) ≡ m = rw (P.3) (omega (mul-zero (enc b))) in
+    let blk : block_bytes b msb vals T (dec b * k) c 0 ≡ take m (gen x (enc b)) =
+      rw (len, yb) (ap (λ g. take m g) (gen-ext _ _ (enc b) bk.1)) in
+    rw (fb, tr, P.2) (ap Ok blk)
+
+pub first-none-back : (b : ℕ) (vals t : List ℕ) (s n j : ℕ) → first_bad b vals t s n ≡ None → j < n
+    → value vals (get_or t (s + j) 0) < 2 ^ b
+first-none-back b vals t s zero j e lt = absurd (omega (lt))
+first-none-back b vals t s (suc n) j e lt =
+    go (first_bad b vals t s n) refl (λ eo q. first-none-back b vals t s n j eo q)
+  where
+    go : (o : Option ℕ) → first_bad b vals t s n ≡ o
+      → (first_bad b vals t s n ≡ None → j < n → value vals (get_or t (s + j) 0) < 2 ^ b)
+      → value vals (get_or t (s + j) 0) < 2 ^ b
+    go (Some y) eo rec =
+      let bad : None ≡ Some y = grind (e, eo) in
+      absurd (cc (bad))
+    go None eo rec =
+      let cases : (j < n) ⊎ (j ≡ n) = omega (lt) in
+      elim cases [
+        | inl q ↦ rec eo q
+        | inr q ↦
+            let here : ltb (value vals (get_or t (s + n) 0)) (2 ^ b) ≡ true = grind (e, eo) in
+            rw q (grind (here))
+      ]
+
+pub sel-some : (o : Option ℕ) (a c : Result (List ℕ) (ℕ × DecodeKind)) → (o ≡ None → ⊥) → sel o a c ≡ c
+sel-some None a c h = absurd (h refl)
+sel-some (Some y) a c h = refl
+
+-- The padding at the end of a part.
+pub pads-run : (vals t : List ℕ) (s c n : ℕ) → c ≤ n
+    → ((j : ℕ) → c ≤ j → j < n → value vals (get_or t (s + j) 0) ≡ 130)
+    → ((j : ℕ) → suc j ≡ c → value vals (get_or t (s + j) 0) ≡ 130 → ⊥)
+    → pads vals t s n ≡ n - c
+pads-run vals t s c zero le hp hn = omega (le)
+pads-run vals t s c (suc n) le hp hn =
+    let cases : (c ≡ suc n) ⊎ (c ≤ n) = omega (le) in
+    elim cases [
+      | inl q ↦
+          let no : value vals (get_or t (s + n) 0) ≡ 130 → ⊥ = λ e. hn n (sym q) e in
+          let ne : eqb (value vals (get_or t (s + n) 0)) 130 ≡ false = grind (no) in
+          rw ne (omega (q))
+      | inr q ↦
+          let is : eqb (value vals (get_or t (s + n) 0)) 130 ≡ true = grind (hp n q (omega)) in
+          rw (is, pads-run vals t s c n q (λ j a b2. hp j a (omega (b2))) hn) (omega (q))
+    ]
+
+-- The text with its padding.
+abbrev pub padded : List ℕ → ℕ → Bool → ℕ → List ℕ → List ℕ
+padded syms b msb p l =
+    chars syms b msb l (nblocks b (length l))
+      ++ replicate (nblocks b (length l) * dec b - nsym b (length l)) p
+
+-- Each block of a padded text reads back as its bytes.
+pub pad-block-ok : (syms vals : List ℕ) (b : ℕ) (msb ctb : Bool) (p : ℕ) (l : List ℕ) (k : ℕ) → 1 ≤ b → b ≤ 6
+    → ((i : ℕ) → get_or l i 0 < 256) → ((v : ℕ) → v < 2 ^ b → value vals (get_or syms v 0) ≡ v)
+    → value vals p ≡ 130 → k < nblocks b (length l)
+    → pad_block b msb ctb vals (padded syms b msb p l) k
+        ≡ Ok (take (min (enc b) (length l - enc b * k)) (gen (λ q. at l (enc b * k + q)) (enc b)))
+pad-block-ok syms vals b msb ctb p l k lo hi hb hv hp kl =
+    let n = length l in
+    let N = nsym b n in
+    let E = nblocks b n in
+    let ch = chars syms b msb l E in
+    let T = padded syms b msb p l in
+    let c = cnt b n k in
+    let cs = all-counts b lo hi n in
+    let P = (all-bcounts b lo hi n).2 k kl in
+    let lc : length ch ≡ N = length-chars syms b msb l E ∙ omega (cs.0) in
+    let small : (v : ℕ) → v < 2 ^ b → v < 130 =
+      λ v lt. omega (lt, pow-le-pow_right {n = 2} omega {i = b} {j = 6} hi) in
+    let sym-at : (q : ℕ) → q < c → value vals (get_or T (dec b * k + q) 0) ≡ symbol b msb l k q =
+      λ q lt.
+        ap (value vals) (get_or-append ch _ 0 (dec b * k + q) (omega (lt, lc, P.7)))
+          ∙ ap (value vals) (chars-at syms b msb l E k q kl lt) ∙ hv (symbol b msb l k q) (mod-lt _ (two-pow-pos b)) in
+    let target = Ok (take (min (enc b) (n - enc b * k)) (gen (λ q. at l (enc b * k + q)) (enc b))) in
+    let pb = part-block vals T b msb ctb l k lo hi hb kl sym-at in
+    let cases : (c ≡ dec b) ⊎ (c < dec b) = omega in
+    elim cases [
+      | inl full ↦
+          let fbn : first_bad b vals T (dec b * k) (dec b) ≡ None =
+            first-none-all b vals T (dec b * k) (dec b)
+              (λ j lt. rw (sym-at j (omega (lt, full))) (mod-lt _ (two-pow-pos b))) in
+          let whole : part b msb ctb vals T (dec b * k) (dec b) ≡ target =
+            subst (λ y. part b msb ctb vals T (dec b * k) y ≡ target) full pb in
+          subst (λ o. sel o (part b msb ctb vals T (dec b * k) (dec b)) (pad_rest b msb ctb vals T k) ≡ target)
+            (sym fbn) whole
+      | inr short ↦
+          let end : dec b * k + c ≡ N = P.8 short in
+          let mc = mul_comm (dec b) E in
+          let pad-at : (j : ℕ) → c ≤ j → j < dec b → value vals (get_or T (dec b * k + j) 0) ≡ 130 =
+            λ j a b2.
+              let r = get_or-append_right ch (replicate (E * dec b - N) p) 0 (dec b * k + j) (omega (lc, end, a)) in
+              let rp = get_or-replicate p 0 {i = dec b * k + j - length ch} (E * dec b - N) (omega (lc, end, a, b2, P.9, mc)) in
+              ap (value vals) (r ∙ rp) ∙ hp in
+          let notnone : first_bad b vals T (dec b * k) (dec b) ≡ None → ⊥ =
+            λ e.
+              let v = first-none-back b vals T (dec b * k) (dec b) c e short in
+              absurd (omega (small _ v, pad-at c (omega) short)) in
+          let nonpad : (j : ℕ) → suc j ≡ c → value vals (get_or T (dec b * k + j) 0) ≡ 130 → ⊥ =
+            λ j sj e.
+              let v = sym-at j (omega (sj)) in
+              absurd (omega (e, v, small (symbol b msb l k j) (mod-lt _ (two-pow-pos b)))) in
+          let pd : pads vals T (dec b * k) (dec b) ≡ dec b - c = pads-run vals T (dec b * k) c (dec b) (omega (short)) pad-at nonpad in
+          let sz : dec b - pads vals T (dec b * k) (dec b) ≡ c = rw pd (omega (short)) in
+          let ok1 : (ltb 0 c && ltb (b * c % 8) b) ≡ true = grind (P.0, P.1) in
+          sel-some (first_bad b vals T (dec b * k) (dec b)) _ _ notnone ∙ rw (sz, ok1) pb
+    ]
+
+pub pad-blocks-take : (syms vals : List ℕ) (b : ℕ) (msb ctb : Bool) (p : ℕ) (l : List ℕ) → 1 ≤ b → b ≤ 6
+    → ((i : ℕ) → get_or l i 0 < 256) → ((v : ℕ) → v < 2 ^ b → value vals (get_or syms v 0) ≡ v)
+    → value vals p ≡ 130 → (K : ℕ) → K ≤ nblocks b (length l)
+    → pad_blocks b msb ctb vals (padded syms b msb p l) K ≡ Ok (take (enc b * K) l)
+pad-blocks-take syms vals b msb ctb p l lo hi hb hv hp zero le = rw (mul-zero (enc b)) refl
+pad-blocks-take syms vals b msb ctb p l lo hi hb hv hp (suc K) le =
+    rw (pad-blocks-take syms vals b msb ctb p l lo hi hb hv hp K (omega (le)),
+        pad-block-ok syms vals b msb ctb p l K lo hi hb hv hp (omega (le)))
+      (ap Ok (take-step l (enc b) K))
+
+-- Decoding what was written with padding gives the bytes back.
+pub decode-encode-pad : (syms vals : List ℕ) (b : ℕ) (msb ctb : Bool) (p : ℕ) (l : List ℕ) → 1 ≤ b → b ≤ 6
+    → ((i : ℕ) → get_or l i 0 < 256) → ((v : ℕ) → v < 2 ^ b → value vals (get_or syms v 0) ≡ v)
+    → value vals p ≡ 130
+    → decode b msb ctb (Some p) vals (encode syms b msb (Some p) l) ≡ Ok l
+decode-encode-pad syms vals b msb ctb p l lo hi hb hv hp =
+    let n = length l in
+    let N = nsym b n in
+    let E = nblocks b n in
+    let cs = all-counts b lo hi n in
+    let B = all-bcounts b lo hi n in
+    let mc = mul_comm (dec b) E in
+    let ch = chars syms b msb l E in
+    let lc : length ch ≡ N = length-chars syms b msb l E ∙ omega (cs.0) in
+    let lenT : length (padded syms b msb p l) ≡ dec b * E =
+      length-append ch (replicate (E * dec b - N) p) ∙ omega (lc, length-replicate (E * dec b - N) p, cs.0, mc) in
+    let main : decode b msb ctb (Some p) vals (padded syms b msb p l) ≡ Ok l =
+      rw (lenT, B.0, B.1, pad-blocks-take syms vals b msb ctb p l lo hi hb hv hp E (omega),
+          take_of_length-le l (cs.4)) refl in
+    main
+
+-- What the padding character has to be read as.
+abbrev pub pad_ok : List ℕ → Option ℕ → Type 0
+pad_ok _ None = ⊤
+pad_ok vals (Some p) = value vals p ≡ 130
+
+-- Decoding what was written gives the bytes back: for every encoding whose table reads each symbol back as its value
+-- and the padding as padding, and for every list of bytes.
+pub decode-encode : (syms vals : List ℕ) (b : ℕ) (msb ctb : Bool) (pad : Option ℕ) (l : List ℕ) → 1 ≤ b → b ≤ 6
+    → ((i : ℕ) → get_or l i 0 < 256) → ((v : ℕ) → v < 2 ^ b → value vals (get_or syms v 0) ≡ v)
+    → pad_ok vals pad
+    → decode b msb ctb pad vals (encode syms b msb pad l) ≡ Ok l
+decode-encode syms vals b msb ctb None l lo hi hb hv ok = decode-encode-nopad syms vals b msb ctb l lo hi hb hv
+decode-encode syms vals b msb ctb (Some p) l lo hi hb hv ok = decode-encode-pad syms vals b msb ctb p l lo hi hb hv ok
+
+-- ---- The tables that `Encoding::new` makes
+
+pub length-table : (syms : List ℕ) (k : ℕ) → length (table syms k) ≡ 256
+length-table syms zero = length-replicate 256 128
+length-table syms (suc k) = length-set (table syms k) (get_or syms k 0) k ∙ length-table syms k
+
+-- With distinct symbols, the table reads each back as its value.
+pub table-back : (syms : List ℕ) (k v : ℕ) → v < k → ((i : ℕ) → i < k → get_or syms i 0 < 256)
+    → ((i j : ℕ) → i < k → j < k → get_or syms i 0 ≡ get_or syms j 0 → i ≡ j)
+    → get_or (table syms k) (get_or syms v 0) 128 ≡ v
+table-back syms zero v lt small dist = absurd (omega (lt))
+table-back syms (suc k) v lt small dist =
+    let cases : (v ≡ k) ⊎ (v < k) = omega (lt) in
+    elim cases [
+      | inl q ↦
+          let here = get_or-set_same (table syms k) (get_or syms k 0) k 128
+            (rw (length-table syms k) (small k (omega))) in
+          rw q here
+      | inr q ↦
+          let ne : get_or syms k 0 ≡ get_or syms v 0 → ⊥ = λ e. absurd (omega (q, dist k v (omega) (omega (lt)) e)) in
+          get_or-set-ne (table syms k) (get_or syms k 0) (get_or syms v 0) k 128 ne
+            ∙ table-back syms k v q (λ i l2. small i (omega (l2))) (λ i j a c. dist i j (omega (a)) (omega (c)))
+    ]
+
+-- What `Encoding::new` promises is enough for the round trip, when the symbols are distinct and the padding isn't
+-- one of them, as the crate's `Specification` requires.
+pub new-reads-back : (syms : List ℕ) (b : ℕ) (pad : Option ℕ)
+    → ((i : ℕ) → i < 2 ^ b → get_or syms i 0 < 256)
+    → ((i j : ℕ) → i < 2 ^ b → j < 2 ^ b → get_or syms i 0 ≡ get_or syms j 0 → i ≡ j)
+    → ((v p : ℕ) → v < 2 ^ b → pad ≡ Some p → (get_or syms v 0 ≡ p → ⊥) × (p < 256))
+    → ((v : ℕ) → v < 2 ^ b → value (with_pad (table syms (2 ^ b)) pad) (get_or syms v 0) ≡ v)
+      × pad_ok (with_pad (table syms (2 ^ b)) pad) pad
+new-reads-back syms b None small dist np = (λ v lt. table-back syms (2 ^ b) v lt small dist, tt)
+new-reads-back syms b (Some p) small dist np =
+    let pp = np 0 p (two-pow-pos b) refl in
+    ( λ v lt.
+        get_or-set-ne (table syms (2 ^ b)) p (get_or syms v 0) 130 128 (λ e. (np v p lt refl).0 (sym e))
+          ∙ table-back syms (2 ^ b) v lt small dist
+    , get_or-set_same (table syms (2 ^ b)) p 130 128 (rw (length-table syms (2 ^ b)) pp.1) )

@@ -1,0 +1,67 @@
+// Copyright 2026 The data-encoding-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Writes and reads hexadecimal, base 32 and base 64, and proves something about a function that does.
+
+#![targets("x86_64-linux")]
+
+use data_encoding::{DecodeError, DecodeKind, Encoding, BASE32, BASE64, BASE64URL_NOPAD, HEXLOWER, HEXUPPER_PERMISSIVE};
+
+ghost { from Rattle.data_encoding.specs use decode as text_bytes, encode as bytes_text };
+
+/// The text `text` of the encoding `from`, written again in the encoding `to`, as when a key in base 64 is shown
+/// in hexadecimal. The contract says that the result is the text in `to` of exactly the bytes that `text` holds,
+/// and that it fails just when reading `text` does, at the same place and for the same reason.
+pub fn transcode(from: &Encoding, to: &Encoding, text: &[u8]) -> Result<String, DecodeError>
+    requires { length text.now < 2 ^ 40 }
+    ensures {
+        elim (text_bytes from.now.bit from.now.msb from.now.ctb from.now.pad from.now.values text.now) [
+          | Ok v ↦ (length v < 2 ^ 40) → result ≡ Ok (bytes_text to.now.symbols to.now.bit to.now.msb to.now.pad v)
+          | Err e ↦ elim result [ | Ok _ ↦ ⊥ | Err r ↦ (r.position, r.kind) ≡ e ]
+        ]
+    }
+{
+    match from.decode(text) {
+        Ok(v) => {
+            if v.len() < 1 << 40 {
+                Ok(to.encode(&v))
+            } else {
+                Err(DecodeError { position: 0, kind: DecodeKind::Length })
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+
+#[unconfined]
+fn main() {
+    let text = BASE64.encode(b"Hello, world!");
+    println!("{}", text);
+    assert!(text == "SGVsbG8sIHdvcmxkIQ==");
+    match BASE64.decode(text.as_bytes()) {
+        Ok(v) => assert!(v == b"Hello, world!".to_vec()),
+        Err(_) => assert!(false),
+    }
+    println!("{}", HEXLOWER.encode(b"\x00\xff\x10"));
+    println!("{}", BASE32.encode(b"foobar"));
+    match HEXUPPER_PERMISSIVE.decode(b"deadBEEF") {
+        Ok(v) => assert!(v == vec![0xde, 0xad, 0xbe, 0xef]),
+        Err(_) => assert!(false),
+    }
+    for bad in [&b"SGVsbG8"[..], &b"SGVsbG8=="[..], &b"SGVsbG9="[..], &b"SG.sbG8="[..]] {
+        if bad.len() < 100 {
+            match BASE64.decode(bad) {
+                Ok(_) => assert!(false),
+                Err(error) => println!("{}", error),
+            }
+        }
+    }
+    match transcode(&BASE64, &HEXLOWER, b"3q2+7w==") {
+        Ok(hex) => println!("{}", hex),
+        Err(error) => println!("{}", error),
+    }
+    match transcode(&HEXLOWER, &BASE64URL_NOPAD, b"fbff") {
+        Ok(text) => println!("{}", text),
+        Err(error) => println!("{}", error),
+    }
+}

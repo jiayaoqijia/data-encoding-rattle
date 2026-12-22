@@ -1,0 +1,548 @@
+// Copyright 2026 The data-encoding-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Base 2 to base 64 text, with the interface of the Rust crate `data-encoding`: HEXLOWER, BASE32, BASE64,
+//! BASE64URL and the other constants, with symbols of 1 to 6 bits, either bit order, and padding.
+//!
+//! `specs/Lib.antt` says what the text of some bytes is, and what a text decodes to or where it goes wrong. The
+//! contracts say that each function here gives exactly that.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use std::fmt;
+
+ghost { from native.List use get_or, set };
+
+/// An encoding: the character of each symbol, the table that reads a character, the width of a symbol in bits, the
+/// bit order, whether the bits past the last byte have to be 0, and the padding.
+///
+/// A contract sees the six fields: `symbols`, `values`, `bit`, `msb`, `ctb` and `pad`. In `values`, a symbol has its
+/// value, the padding character has 130, and every other character 128.
+#[derive(Clone, Copy)]
+pub struct Encoding {
+    symbols: [u8; 64],
+    values: [u8; 256],
+    bit: usize,
+    msb: bool,
+    ctb: bool,
+    pad: Option<u8>,
+
+    ghost width: { (1 ≤ bit) × (bit ≤ 6) },
+    ghost ascii: { (v : ℕ) → v < 2 ^ bit → get_or symbols v 0 < 128 },
+    ghost ascii_pad: { elim pad [ | None ↦ ⊤ | Some p ↦ p < 128 ] },
+}
+
+/// What kind of error a text has.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum DecodeKind {
+    /// Invalid length
+    Length,
+    /// Invalid symbol
+    Symbol,
+    /// Non-zero trailing bits
+    Trailing,
+    /// Invalid padding length
+    Padding,
+}
+
+impl fmt::Display for DecodeKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DecodeKind::Length => f.write_str("invalid length"),
+            DecodeKind::Symbol => f.write_str("invalid symbol"),
+            DecodeKind::Trailing => f.write_str("non-zero trailing bits"),
+            DecodeKind::Padding => f.write_str("invalid padding length"),
+        }
+    }
+}
+
+/// Where a text goes wrong first, and how.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct DecodeError {
+    /// The place of the first error.
+    pub position: usize,
+    /// Its kind.
+    pub kind: DecodeKind,
+}
+
+impl fmt::Display for DecodeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} at {}", self.kind, self.position)
+    }
+}
+
+impl std::error::Error for DecodeError {}
+
+/// How an encoding reads a character.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum Character {
+    /// A symbol, with its value.
+    Symbol { value: usize },
+    /// The padding character.
+    Padding,
+    /// A character that is skipped. No encoding here has one.
+    Ignored,
+    /// Any other character.
+    Invalid,
+}
+
+/// The bytes of a block, for symbols of `bit` bits.
+#[inline(always)]
+const fn enc(bit: usize) -> usize
+    requires { (1 ≤ bit) × (bit ≤ 6) }
+    ensures { result ≡ specs.enc bit }
+{
+    if bit == 3 || bit == 6 {
+        3
+    } else if bit == 5 {
+        5
+    } else {
+        1
+    }
+}
+
+/// The symbols of a block.
+#[inline(always)]
+const fn dec(bit: usize) -> usize
+    requires { (1 ≤ bit) × (bit ≤ 6) }
+    ensures { result ≡ specs.dec bit }
+{
+    enc(bit) * 8 / bit
+}
+
+/// `2 ^ bit`.
+#[inline(always)]
+const fn pow2(bit: usize) -> u64
+    requires { bit ≤ 6 }
+    ensures { result ≡ 2 ^ bit }
+{
+    let mut p: u64 = 1;
+    let mut i: usize = 0;
+    'pow: while i < bit {
+        p *= 2;
+        i += 1;
+    }
+    p
+}
+
+impl Encoding {
+    /// An encoding with these symbols, of which there are `2 ^ bit`, the bit order, and the padding. The bits past
+    /// the last byte are checked. If a character stands twice, the later value is the one that it is read as.
+    pub const fn new(symbols: &[u8], bit: usize, msb: bool, pad: Option<u8>) -> Encoding
+        requires {
+            (1 ≤ bit) × (bit ≤ 6) × (length symbols.now ≡ 2 ^ bit)
+            × ((v : ℕ) → v < 2 ^ bit → get_or symbols.now v 0 < 128)
+            × (elim pad [ | None ↦ ⊤ | Some p ↦ p < 128 ])
+        }
+        ensures {
+            ((v : ℕ) → v < 2 ^ bit → get_or result.symbols v 0 ≡ get_or symbols.now v 0)
+            × (result.values ≡ specs.with_pad (specs.table symbols.now (2 ^ bit)) pad)
+            × (result.bit ≡ bit) × (result.msb ≡ msb) × (result.ctb ≡ true) × (result.pad ≡ pad)
+        }
+    {
+        let mut syms = [0u8; 64];
+        let mut values = [128u8; 256];
+        let n = symbols.len();
+        let mut v: usize = 0;
+        'symbols: while v < n {
+            syms[v] = symbols[v];
+            values[symbols[v] as usize] = v as u8;
+            v += 1;
+        }
+        if let Some(p) = pad {
+            values[p as usize] = 130;
+        }
+        Encoding { symbols: syms, values, bit, msb, ctb: true, pad }
+    }
+
+    /// The same, with each character of `from` read as the one at its place in `to`.
+    pub const fn translate(self, from: &[u8], to: &[u8]) -> Encoding
+        requires { length from.now ≡ length to.now }
+        ensures {
+            (result.symbols ≡ self.symbols) × (result.values ≡ specs.translated self.values from.now to.now (length from.now))
+            × (result.bit ≡ self.bit) × (result.msb ≡ self.msb) × (result.ctb ≡ self.ctb) × (result.pad ≡ self.pad)
+        }
+    {
+        let mut values = self.values;
+        let mut i: usize = 0;
+        'pairs: while i < from.len() {
+            values[from[i] as usize] = values[to[i] as usize];
+            i += 1;
+        }
+        Encoding { symbols: self.symbols, values, bit: self.bit, msb: self.msb, ctb: self.ctb, pad: self.pad }
+    }
+
+    /// The same, with the bits past the last byte checked or not.
+    pub const fn check_trailing_bits(self, ctb: bool) -> Encoding
+        ensures {
+            (result.symbols ≡ self.symbols) × (result.values ≡ self.values) × (result.bit ≡ self.bit)
+            × (result.msb ≡ self.msb) × (result.ctb ≡ (ctb || eqb (8 % self.bit) 0))
+            × (result.pad ≡ self.pad)
+        }
+    {
+        let ctb = ctb || 8 % self.bit == 0;
+        Encoding { symbols: self.symbols, values: self.values, bit: self.bit, msb: self.msb, ctb, pad: self.pad }
+    }
+
+    /// The width of a symbol, in bits.
+    pub fn bit_width(&self) -> usize
+        ensures { result ≡ self.now.bit }
+    {
+        self.bit
+    }
+
+    /// How the encoding reads `byte`.
+    pub fn interpret_byte(&self, byte: u8) -> Character
+        ensures {
+            let v = get_or self.now.values byte 128 in
+            elim result [
+              | types.Character.Symbol x ↦ x ≡ v
+              | types.Character.Padding ↦ v ≡ 130
+              | types.Character.Ignored ↦ v ≡ 129
+              | types.Character.Invalid ↦ v ≡ 128
+            ]
+        }
+    {
+        match self.values[byte as usize] {
+            128 => Character::Invalid,
+            129 => Character::Ignored,
+            130 => Character::Padding,
+            value => Character::Symbol { value: value as usize },
+        }
+    }
+
+    /// Whether each character that is read is the one that its value is written as, and the bits past the last byte
+    /// are checked.
+    pub fn is_canonical(&self) -> bool
+        ensures { result ≡ specs.canonical self.now.bit self.now.ctb self.now.symbols self.now.values }
+    {
+        if !self.ctb {
+            return false;
+        }
+        let base = pow2(self.bit);
+        let mut c: usize = 0;
+        'chars: while c < 256 {
+            let v = self.values[c];
+            if v != 128 {
+                if v as u64 >= base {
+                    return false;
+                }
+                if self.symbols[v as usize] as usize != c {
+                    return false;
+                }
+            }
+            c += 1;
+        }
+        true
+    }
+
+    /// How long the text of `len` bytes is.
+    pub fn encode_len(&self, len: usize) -> usize
+        requires { len < 2 ^ 55 }
+        ensures { result ≡ specs.encode_len self.now.bit self.now.pad len }
+    {
+        let bit = self.bit;
+        match self.pad {
+            None => (8 * len + bit - 1) / bit,
+            Some(_) => (len + enc(bit) - 1) / enc(bit) * dec(bit),
+        }
+    }
+
+    /// The number of the block `k` of the bytes: each of its bytes is a digit in base 256.
+    #[inline(always)]
+    fn xblock(&self, input: &[u8], k: usize) -> u64
+        requires { specs.enc self.now.bit * k < length input.now }
+        ensures { (result ≡ specs.xblock self.now.bit self.now.msb input.now k) × (result < 2 ^ 40) }
+    {
+        let e = enc(self.bit);
+        let n = input.len();
+        let mut x: u64 = 0;
+        let mut i: usize = 0;
+        'digits: while i < e {
+            let place = e * k + if self.msb { i } else { e - 1 - i };
+            let byte = if place < n { input[place] } else { 0 };
+            x = x * 256 + byte as u64;
+            i += 1;
+        }
+        x
+    }
+
+    /// Writes the text of `input` at the end of `out`.
+    fn write(&self, input: &[u8], out: &mut Vec<u8>)
+        requires { length input.now < 2 ^ 55 }
+        ensures {
+            out.new ≡ out.old ++ specs.encode self.now.symbols self.now.bit self.now.msb self.now.pad input.now
+        }
+    {
+        let bit = self.bit;
+        let e = enc(bit);
+        let d = dec(bit);
+        let n = input.len();
+        let total = (8 * n + bit - 1) / bit;
+        let blocks = (n + e - 1) / e;
+        let base = pow2(bit);
+        let mut k: usize = 0;
+        'blocks: while k < blocks {
+            let x = self.xblock(input, k);
+            let count = if total - d * k < d { total - d * k } else { d };
+            let mut j: usize = 0;
+            'syms: while j < count {
+                let s = if self.msb { d - 1 - j } else { j };
+                let v = (x >> (bit * s)) % base;
+                out.push(self.symbols[v as usize]);
+                j += 1;
+            }
+            k += 1;
+        }
+        if let Some(p) = self.pad {
+            let mut m = total;
+            'pads: while m < blocks * d {
+                out.push(p);
+                m += 1;
+            }
+        }
+    }
+
+    /// The text of `input`.
+    pub fn encode(&self, input: &[u8]) -> String
+        requires { length input.now < 2 ^ 55 }
+        ensures { result ≡ specs.encode self.now.symbols self.now.bit self.now.msb self.now.pad input.now }
+    {
+        let mut out = Vec::new();
+        self.write(input, &mut out);
+        unsafe { String::from_utf8_unchecked(out) }
+    }
+
+    /// Writes the text of `input` at the end of `output`.
+    pub fn encode_append(&self, input: &[u8], output: &mut String)
+        requires { length input.now < 2 ^ 55 }
+        ensures {
+            output.new ≡ output.old ++ specs.encode self.now.symbols self.now.bit self.now.msb self.now.pad input.now
+        }
+    {
+        let text = self.encode(input);
+        output.push_str(&text);
+    }
+
+    /// How many bytes at most a text of `len` characters gives, or where its length goes wrong.
+    pub fn decode_len(&self, len: usize) -> Result<usize, DecodeError>
+        requires { len < 2 ^ 55 }
+        ensures {
+            elim result [
+              | Ok n ↦ specs.decode_len self.now.bit (specs.is_some self.now.pad) len ≡ Ok n
+              | Err e ↦ specs.decode_len self.now.bit (specs.is_some self.now.pad) len ≡ Err (e.position, e.kind)
+            ]
+        }
+    {
+        let bit = self.bit;
+        match self.pad {
+            Some(_) => {
+                let d = dec(bit);
+                if len % d != 0 {
+                    return Err(DecodeError { position: len / d * d, kind: DecodeKind::Length });
+                }
+                Ok(len / d * enc(bit))
+            }
+            None => {
+                let trail = bit * len % 8 / bit;
+                if trail != 0 {
+                    return Err(DecodeError { position: len - trail, kind: DecodeKind::Length });
+                }
+                Ok(bit * len / 8)
+            }
+        }
+    }
+
+    /// The first of the `n` characters from `s` that isn't a symbol.
+    fn first_bad(&self, t: &[u8], s: usize, n: usize) -> Option<usize>
+        requires { s + n ≤ length t.now }
+        ensures { result ≡ specs.first_bad self.now.bit self.now.values t.now s n }
+    {
+        let base = pow2(self.bit);
+        let mut j: usize = 0;
+        'scan: while j < n {
+            if self.values[t[s + j] as usize] as u64 >= base {
+                return Some(j);
+            }
+            j += 1;
+        }
+        None
+    }
+
+    /// Whether the last of the `n` characters from `s` has a bit set past the last byte, when that is checked.
+    fn trail_bad(&self, t: &[u8], s: usize, n: usize) -> bool
+        requires { (s + n ≤ length t.now) × (0 < n) × (n < 2 ^ 55) × (self.now.bit * n % 8 < self.now.bit) }
+        ensures { result ≡ specs.trail_bad self.now.bit self.now.msb self.now.ctb self.now.values t.now s n }
+    {
+        let bit = self.bit;
+        let trail = bit * n % 8;
+        if !self.ctb || 8 % bit == 0 || trail == 0 {
+            return false;
+        }
+        let v = self.values[t[s + n - 1] as usize] as u64;
+        let bits = if self.msb { v % pow2(trail) } else { v / pow2(bit - trail) % pow2(trail) };
+        bits != 0
+    }
+
+    /// The number of the block `k` of the `n` characters from `s`: each of its symbols is a digit in base `2 ^ bit`.
+    #[inline(always)]
+    fn yblock(&self, t: &[u8], s: usize, n: usize, k: usize) -> u64
+        requires {
+            (s + n ≤ length t.now) × (length t.now < 2 ^ 55) × (k ≤ n)
+            × (specs.first_bad self.now.bit self.now.values t.now s n ≡ None)
+        }
+        ensures { (result ≡ specs.yblock self.now.bit self.now.msb self.now.values t.now s n k) × (result < 2 ^ 40) }
+    {
+        let d = dec(self.bit);
+        let base = pow2(self.bit);
+        let mut y: u64 = 0;
+        let mut j: usize = 0;
+        'digits: while j < d {
+            let place = d * k + if self.msb { j } else { d - 1 - j };
+            let v = if place < n { self.values[t[s + place] as usize] as u64 } else { 0 };
+            y = y * base + v;
+            j += 1;
+        }
+        y
+    }
+
+    /// Reads the `n` characters from `s`, without padding, at the end of `out`.
+    fn part(&self, t: &[u8], s: usize, n: usize, out: &mut Vec<u8>) -> Result<(), DecodeError>
+        requires { (s + n ≤ length t.now) × (length t.now < 2 ^ 55) × (self.now.bit * n % 8 < self.now.bit) }
+        ensures {
+            elim (specs.part self.now.bit self.now.msb self.now.ctb self.now.values t.now s n) [
+              | Ok v ↦ (result ≡ Ok tt) × (out.new ≡ out.old ++ v)
+              | Err e ↦ elim result [ | Ok _ ↦ ⊥ | Err r ↦ (r.position, r.kind) ≡ e ]
+            ]
+        }
+    {
+        if let Some(j) = self.first_bad(t, s, n) {
+            return Err(DecodeError { position: s + j, kind: DecodeKind::Symbol });
+        }
+        if n > 0 && self.trail_bad(t, s, n) {
+            return Err(DecodeError { position: s + n - 1, kind: DecodeKind::Trailing });
+        }
+        let bit = self.bit;
+        let e = enc(bit);
+        let d = dec(bit);
+        let total = bit * n / 8;
+        let blocks = (n + d - 1) / d;
+        let mut k: usize = 0;
+        'blocks: while k < blocks {
+            let y = self.yblock(t, s, n, k);
+            let count = if total - e * k < e { total - e * k } else { e };
+            let mut i: usize = 0;
+            'bytes: while i < count {
+                let sh = if self.msb { e - 1 - i } else { i };
+                out.push(((y >> (8 * sh)) % 256) as u8);
+                i += 1;
+            }
+            k += 1;
+        }
+        Ok(())
+    }
+
+    /// How many of the `n` characters from `s` are padding at their end.
+    fn pads(&self, t: &[u8], s: usize, n: usize) -> usize
+        requires { s + n ≤ length t.now }
+        ensures { (result ≡ specs.pads self.now.values t.now s n) × (result ≤ n) }
+    {
+        let mut m = n;
+        'back: while m > 0 && self.values[t[s + m - 1] as usize] == 130 {
+            m -= 1;
+        }
+        n - m
+    }
+
+    /// The bytes of `input`, or where it goes wrong first.
+    pub fn decode(&self, input: &[u8]) -> Result<Vec<u8>, DecodeError>
+        requires { length input.now < 2 ^ 55 }
+        ensures {
+            elim result [
+              | Ok v ↦ specs.decode self.now.bit self.now.msb self.now.ctb self.now.pad self.now.values input.now ≡ Ok v
+              | Err e ↦
+                  specs.decode self.now.bit self.now.msb self.now.ctb self.now.pad self.now.values input.now
+                    ≡ Err (e.position, e.kind)
+            ]
+        }
+    {
+        let room = match self.decode_len(input.len()) {
+            Ok(room) => room,
+            Err(error) => return Err(error),
+        };
+        let mut out = Vec::with_capacity(room);
+        if self.pad.is_none() {
+            return match self.part(input, 0, input.len(), &mut out) {
+                Ok(()) => Ok(out),
+                Err(error) => Err(error),
+            };
+        }
+        let bit = self.bit;
+        let d = dec(bit);
+        let blocks = input.len() / d;
+        let mut k: usize = 0;
+        'blocks: while k < blocks {
+            let s = d * k;
+            let size = if self.first_bad(input, s, d).is_none() {
+                d
+            } else {
+                let size = d - self.pads(input, s, d);
+                if !(size > 0 && bit * size % 8 < bit) {
+                    return Err(DecodeError { position: s + size, kind: DecodeKind::Padding });
+                }
+                size
+            };
+            if let Err(error) = self.part(input, s, size, &mut out) {
+                return Err(error);
+            }
+            k += 1;
+        }
+        Ok(out)
+    }
+}
+
+const HEX_LOWER: &[u8] = b"0123456789abcdef";
+const HEX_UPPER: &[u8] = b"0123456789ABCDEF";
+const B32: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+const B32HEX: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUV";
+const B32HEX_LOWER: &[u8] = b"0123456789abcdefghijklmnopqrstuv";
+const B32_DNSCURVE: &[u8] = b"0123456789bcdfghjklmnpqrstuvwxyz";
+const B64: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const B64URL: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// Lower-case hexadecimal.
+pub const HEXLOWER: Encoding = Encoding::new(HEX_LOWER, 4, true, None);
+/// Lower-case hexadecimal, which also reads upper case.
+pub const HEXLOWER_PERMISSIVE: Encoding = Encoding::new(HEX_LOWER, 4, true, None).translate(b"ABCDEF", b"abcdef");
+/// Upper-case hexadecimal.
+pub const HEXUPPER: Encoding = Encoding::new(HEX_UPPER, 4, true, None);
+/// Upper-case hexadecimal, which also reads lower case.
+pub const HEXUPPER_PERMISSIVE: Encoding = Encoding::new(HEX_UPPER, 4, true, None).translate(b"abcdef", b"ABCDEF");
+/// RFC 4648, section 6.
+pub const BASE32: Encoding = Encoding::new(B32, 5, true, Some(b'='));
+/// RFC 4648, section 6, without padding.
+pub const BASE32_NOPAD: Encoding = Encoding::new(B32, 5, true, None);
+/// RFC 4648, section 6, without padding, which also reads lower case.
+pub const BASE32_NOPAD_NOCASE: Encoding =
+    Encoding::new(B32, 5, true, None).translate(b"abcdefghijklmnopqrstuvwxyz", b"ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+/// RFC 4648, section 6, without padding, which also reads `0` as `O`, `1` and `l` as `I`, and `8` as `B`.
+pub const BASE32_NOPAD_VISUAL: Encoding = Encoding::new(B32, 5, true, None).translate(b"01l8", b"OIIB");
+/// RFC 4648, section 7.
+pub const BASE32HEX: Encoding = Encoding::new(B32HEX, 5, true, Some(b'='));
+/// RFC 4648, section 7, without padding.
+pub const BASE32HEX_NOPAD: Encoding = Encoding::new(B32HEX, 5, true, None);
+/// RFC 5155: RFC 4648, section 7, in lower case and without padding, which also reads upper case.
+pub const BASE32_DNSSEC: Encoding =
+    Encoding::new(B32HEX_LOWER, 5, true, None).translate(b"ABCDEFGHIJKLMNOPQRSTUV", b"abcdefghijklmnopqrstuv");
+/// DNSCurve, with the least significant bits first, which also reads upper case.
+pub const BASE32_DNSCURVE: Encoding =
+    Encoding::new(B32_DNSCURVE, 5, false, None).translate(b"BCDFGHJKLMNPQRSTUVWXYZ", b"bcdfghjklmnpqrstuvwxyz");
+/// RFC 4648, section 4.
+pub const BASE64: Encoding = Encoding::new(B64, 6, true, Some(b'='));
+/// RFC 4648, section 4, without padding.
+pub const BASE64_NOPAD: Encoding = Encoding::new(B64, 6, true, None);
+/// RFC 4648, section 5.
+pub const BASE64URL: Encoding = Encoding::new(B64URL, 6, true, Some(b'='));
+/// RFC 4648, section 5, without padding.
+pub const BASE64URL_NOPAD: Encoding = Encoding::new(B64URL, 6, true, None);

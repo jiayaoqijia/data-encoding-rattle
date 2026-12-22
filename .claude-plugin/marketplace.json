@@ -1,0 +1,15 @@
+{
+  "name": "data-encoding-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use data-encoding-rattle, proved base 2, 4, 8, 16, 32 and 64 encodings for Rattle, with the interface of the Rust crate data-encoding: HEXLOWER, BASE32, BASE64, BASE64URL and the other constants, either bit order, padding, the exact text, the exact bytes, and exactly which texts are refused, at which place.",
+  "plugins": [
+    {
+      "name": "data-encoding-rattle",
+      "source": "./",
+      "description": "Use data-encoding-rattle, proved base 2, 4, 8, 16, 32 and 64 encodings for Rattle, with the interface of the Rust crate data-encoding: HEXLOWER, BASE32, BASE64, BASE64URL and the other constants, either bit order, padding, the exact text, the exact bytes, and exactly which texts are refused, at which place."
+    }
+  ]
+}
