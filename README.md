@@ -217,8 +217,10 @@ callers:
 | `decode-encode` | For an encoding whose table reads each symbol back as its value, and its padding as padding, `decode` of what `encode` writes is `Ok` of the same bytes, for every width, bit order, trailing check and list of bytes |
 | `new-reads-back` | The table that `Encoding::new` makes does that, when the symbols are distinct and the padding isn't one of them, as the crate's `Specification` asks |
 | `block-back` | The symbols of a block make its number again, and each byte comes back from that number |
-| `bits-zero` | The bits of a written text past the last byte are 0, so the trailing check passes | [`example`](example) has a function that writes a text again in another encoding, with a
-contract that the default tactic proves alone.
+| `bits-zero` | The bits of a written text past the last byte are 0, so the trailing check passes |
+
+[`example`](example) has a function that writes a text again in another encoding, with a contract that the default
+tactic proves alone.
 
 ### What the proofs rest on
 
