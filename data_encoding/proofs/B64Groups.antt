@@ -1,0 +1,162 @@
+-- Copyright 2026 The base64-rattle Authors
+-- Copyright 2026 The data-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Lemmas on groups of three bytes and four symbols.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from Rattle.data_encoding.specs.Rfc use AreBytes, encode, padding, symbol
+from native.List use length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ap, refl, sym, ◌≡◌
+
+-- Different values have different symbols, and no symbol is `=`.
+pub symbol-injective : (u : Bool) (v w : ℕ) → v < 64 → w < 64 → symbol u v ≡ symbol u w → v ≡ w
+unfolding symbol
+symbol-injective true v w small small' same = grind
+symbol-injective false v w small small' same = grind
+
+pub symbol-not_pad : (u : Bool) (v : ℕ) → v < 64 → symbol u v ≢ 61
+unfolding symbol
+symbol-not_pad true v small same = grind
+symbol-not_pad false v small same = grind
+
+-- Whole groups encode on their own.
+pub encode-append : (u p : Bool) (count : ℕ) (front back : List ℕ) → length front ≡ 3 * count →
+    encode u p (front ++ back) ≡ encode u p front ++ encode u p back
+encode-append u p zero [] back size = refl
+encode-append u p (suc count) [] back size = absurd omega
+encode-append u p zero (x ∷ front) back size = absurd omega
+encode-append u p (suc count) (x ∷ []) back size = absurd omega
+encode-append u p (suc count) (x ∷ y ∷ []) back size = absurd omega
+encode-append u p (suc count) (x ∷ y ∷ z ∷ front) back size =
+    ap
+      (λ l. symbol u (x / 4) ∷ symbol u (x % 4 * 16 + y / 16) ∷ symbol u (y % 16 * 4 + z / 64)
+        ∷ symbol u (z % 64)
+        ∷ l)
+      (encode-append u p count front back omega)
+
+-- ---- One group, decoded and encoded again
+
+pub first-of : (a b c d : ℕ) → a < 64 → b < 64 → (a * 4 + b / 16) / 4 ≡ a
+first-of a b c d sa sb = omega
+
+pub second-of : (a b c : ℕ) → b < 64 → c < 64 →
+    (a * 4 + b / 16) % 4 * 16 + (b % 16 * 16 + c / 4) / 16 ≡ b
+second-of a b c sb sc = omega
+
+pub third-of : (b c d : ℕ) → c < 64 → d < 64 →
+    (b % 16 * 16 + c / 4) % 16 * 4 + (c % 4 * 64 + d) / 64 ≡ c
+third-of b c d sc sd = omega
+
+pub fourth-of : (c d : ℕ) → d < 64 → (c % 4 * 64 + d) % 64 ≡ d
+fourth-of c d sd = omega
+
+-- ---- What a text's first symbols say of the bytes that it came from
+
+same-bytes : (x y z x' y' z' : ℕ) → x < 256 → y < 256 → z < 256 → x' < 256 → y' < 256 → z' < 256 →
+    x / 4 ≡ x' / 4 → x % 4 * 16 + y / 16 ≡ x' % 4 * 16 + y' / 16 →
+    y % 16 * 4 + z / 64 ≡ y' % 16 * 4 + z' / 64 → z % 64 ≡ z' % 64 →
+    (x ≡ x') × (y ≡ y') × (z ≡ z')
+same-bytes x y z x' y' z' hx hy hz hx' hy' hz' one two three four = (omega, omega, omega)
+
+-- A text that starts with whole groups comes from bytes that start with theirs.
+pub encode-cancel : (u p : Bool) (count : ℕ) (front all rest : List ℕ) → length front ≡ 3 * count →
+    AreBytes front → AreBytes all → encode u p all ≡ encode u p front ++ rest →
+    (more : List ℕ) × (all ≡ front ++ more) × AreBytes more × (encode u p more ≡ rest)
+encode-cancel u p zero [] all rest size _ bytes same = (all, refl, bytes, same)
+encode-cancel u p (suc count) [] all rest size _ bytes same = absurd omega
+encode-cancel u p zero (x ∷ front) all rest size _ bytes same = absurd omega
+encode-cancel u p (suc count) (x ∷ []) all rest size _ bytes same = absurd omega
+encode-cancel u p (suc count) (x ∷ y ∷ []) all rest size _ bytes same = absurd omega
+encode-cancel u p (suc count) (x ∷ y ∷ z ∷ front) [] rest size _ bytes same = absurd cc
+encode-cancel u true (suc count) (x ∷ y ∷ z ∷ front) (x' ∷ []) rest size fine bytes same =
+    absurd (symbol-not_pad u (y % 16 * 4 + z / 64) (omega (fine.1)) cc)
+encode-cancel u false (suc count) (x ∷ y ∷ z ∷ front) (x' ∷ []) rest size fine bytes same = absurd cc
+encode-cancel u true (suc count) (x ∷ y ∷ z ∷ front) (x' ∷ y' ∷ []) rest size fine bytes same =
+    absurd (symbol-not_pad u (z % 64) omega cc)
+encode-cancel u false (suc count) (x ∷ y ∷ z ∷ front) (x' ∷ y' ∷ []) rest size fine bytes same =
+    absurd cc
+encode-cancel u p (suc count) (x ∷ y ∷ z ∷ front) (x' ∷ y' ∷ z' ∷ all) rest size fine bytes same =
+    let hx : x < 256 = fine.0 in
+    let hy : y < 256 = fine.1.0 in
+    let hz : z < 256 = fine.1.1.0 in
+    let hx' : x' < 256 = bytes.0 in
+    let hy' : y' < 256 = bytes.1.0 in
+    let hz' : z' < 256 = bytes.1.1.0 in
+    let one : symbol u (x' / 4) ≡ symbol u (x / 4) = cc in
+    let two : symbol u (x' % 4 * 16 + y' / 16) ≡ symbol u (x % 4 * 16 + y / 16) = cc in
+    let three : symbol u (y' % 16 * 4 + z' / 64) ≡ symbol u (y % 16 * 4 + z / 64) = cc in
+    let four : symbol u (z' % 64) ≡ symbol u (z % 64) = cc in
+    let others : encode u p all ≡ encode u p front ++ rest = cc in
+    let equal : (x' ≡ x) × (y' ≡ y) × (z' ≡ z) =
+      same-bytes x' y' z' x y z hx' hy' hz' hx hy hz
+        (symbol-injective u _ _ omega omega one)
+        (symbol-injective u _ _ omega omega two)
+        (symbol-injective u _ _ omega omega three)
+        (symbol-injective u _ _ omega omega four) in
+    let found : (more : List ℕ) × (all ≡ front ++ more) × AreBytes more × (encode u p more ≡ rest) =
+      encode-cancel u p count front all rest omega fine.1.1.1 bytes.1.1.1 others in
+      (found.0,
+      rw (equal.0, equal.1, equal.2) (ap (λ l. x ∷ y ∷ z ∷ l) found.1),
+      found.2, found.3)
+
+-- ---- What the decoder's loop and its end need
+
+pub bytes-append : (front back : List ℕ) → AreBytes front → AreBytes back → AreBytes (front ++ back)
+bytes-append [] back _ fine = fine
+bytes-append (x ∷ front) back first fine = (first.0, bytes-append front back first.1 fine)
+
+-- A text of more than four symbols starts with four that aren't padding.
+pub starts-whole : (u p : Bool) (more : List ℕ) (a b c d : ℕ) (tail : List ℕ) → AreBytes more →
+    0 < length tail → encode u p more ≡ a ∷ b ∷ c ∷ d ∷ tail →
+    ((v : ℕ) × (v < 64) × (symbol u v ≡ a)) × ((v : ℕ) × (v < 64) × (symbol u v ≡ b))
+      × ((v : ℕ) × (v < 64) × (symbol u v ≡ c))
+      × ((v : ℕ) × (v < 64) × (symbol u v ≡ d))
+starts-whole u p [] a b c d tail fine long same = absurd cc
+starts-whole u true (x ∷ []) a b c d [] fine long same = absurd omega
+starts-whole u true (x ∷ []) a b c d (_ ∷ _) fine long same = absurd cc
+starts-whole u false (x ∷ []) a b c d tail fine long same = absurd cc
+starts-whole u true (x ∷ y ∷ []) a b c d [] fine long same = absurd omega
+starts-whole u true (x ∷ y ∷ []) a b c d (_ ∷ _) fine long same = absurd cc
+starts-whole u false (x ∷ y ∷ []) a b c d tail fine long same = absurd cc
+starts-whole u p (x ∷ y ∷ z ∷ more) a b c d tail fine long same =
+    let hx : x < 256 = fine.0 in
+    let hy : y < 256 = fine.1.0 in
+    let hz : z < 256 = fine.1.1.0 in
+      ((x / 4, omega, cc), (x % 4 * 16 + y / 16, omega, cc), (y % 16 * 4 + z / 64, omega, cc),
+      (z % 64, omega, cc))
+
+-- The last group, by how many symbols it has. Each says that bytes which encode to it are possible only
+-- if its symbols have values, and if no bits are left over.
+
+pub ends-none : (u p : Bool) (more : List ℕ) → encode u p more ≡ [] → more ≡ []
+ends-none u p [] same = refl
+ends-none u p (x ∷ []) same = absurd cc
+ends-none u p (x ∷ y ∷ []) same = absurd cc
+ends-none u p (x ∷ y ∷ z ∷ more) same = absurd cc
+
+-- Every text but the empty one starts with two symbols.
+pub starts-two : (u p : Bool) (more rest : List ℕ) → AreBytes more → encode u p more ≡ rest →
+    0 < length rest →
+    (a : ℕ) × (b : ℕ) × (tail : List ℕ) × (rest ≡ a ∷ b ∷ tail)
+      × ((v : ℕ) × (v < 64) × (symbol u v ≡ a))
+      × ((v : ℕ) × (v < 64) × (symbol u v ≡ b))
+starts-two u p [] rest fine same long = absurd (omega (ap length same))
+starts-two u p (x ∷ []) rest fine same long =
+    let hx : x < 256 = fine.0 in
+      (symbol u (x / 4), symbol u (x % 4 * 16), padding p [ 61, 61 ], sym same,
+      (x / 4, omega, refl), (x % 4 * 16, omega, refl))
+starts-two u p (x ∷ y ∷ []) rest fine same long =
+    let hx : x < 256 = fine.0 in
+    let hy : y < 256 = fine.1.0 in
+      (symbol u (x / 4), symbol u (x % 4 * 16 + y / 16), symbol u (y % 16 * 4) ∷ padding p [ 61 ],
+      sym same, (x / 4, omega, refl), (x % 4 * 16 + y / 16, omega, refl))
+starts-two u p (x ∷ y ∷ z ∷ more) rest fine same long =
+    let hx : x < 256 = fine.0 in
+    let hy : y < 256 = fine.1.0 in
+      (symbol u (x / 4), symbol u (x % 4 * 16 + y / 16),
+      symbol u (y % 16 * 4 + z / 64) ∷ symbol u (z % 64) ∷ encode u p more, sym same,
+      (x / 4, omega, refl), (x % 4 * 16 + y / 16, omega, refl))

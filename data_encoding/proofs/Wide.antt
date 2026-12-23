@@ -237,8 +237,9 @@ yblock5 vals t s =
 
 pub impl-Encoding-write6-whole-init {𝓁} : impl-Encoding-write6-whole-init-goal {𝓁}
 impl-Encoding-write6-whole-init known =
-    ( omega, grind (known.full.is, known.len.ensures.value), known.requires.0, known.requires.1
-    , sym (append-nil known.args.out.old) )
+    let w = known.write_vectors-k.ensures.value in
+    ( omega (w.0, known.full.is, known.len.ensures.value), grind (known.full.is, known.len.ensures.value),
+      known.requires.0, known.requires.1, w.1 )
 
 pub impl-Encoding-write6-whole-preserved {𝓁} : impl-Encoding-write6-whole-preserved-goal {𝓁}
 impl-Encoding-write6-whole-preserved known =
@@ -379,17 +380,18 @@ impl-Encoding-part4-whole-preserved known =
 
 pub impl-Encoding-write4-whole-init {𝓁} : impl-Encoding-write4-whole-init-goal {𝓁}
 impl-Encoding-write4-whole-init known =
-    ( omega, known.len-full.ensures.value, known.requires.0, known.requires.1, sym (append-nil known.args.out.old) )
+    let w = known.write_hex-k.ensures.value in
+    ( omega (w.0, known.len-full.ensures.value), known.len-full.ensures.value, known.requires.0, known.requires.1, w.1 )
 
 pub impl-Encoding-part6-whole-init {𝓁} : impl-Encoding-part6-whole-init-goal {𝓁}
 impl-Encoding-part6-whole-init known =
-    ( omega, known.full.is, known.requires.0, known.requires.1, known.requires.2
-    , sym (append-nil known.args.out.old) )
+    let w = known.part_vectors-k.ensures.value in
+    ( omega (w.0, known.full.is), known.full.is, known.requires.0, known.requires.1, known.requires.2, w.1 )
 
 pub impl-Encoding-part4-whole-init {𝓁} : impl-Encoding-part4-whole-init-goal {𝓁}
 impl-Encoding-part4-whole-init known =
-    ( omega, known.full.is, known.requires.0, known.requires.1, known.requires.2
-    , sym (append-nil known.args.out.old) )
+    let w = known.part_hex-k.ensures.value in
+    ( omega (w.0, known.full.is), known.full.is, known.requires.0, known.requires.1, known.requires.2, w.1 )
 
 pub impl-Encoding-write5-whole-init {𝓁} : impl-Encoding-write5-whole-init-goal {𝓁}
 impl-Encoding-write5-whole-init known =

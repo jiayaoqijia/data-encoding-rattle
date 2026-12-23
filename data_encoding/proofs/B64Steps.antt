@@ -1,0 +1,202 @@
+-- Copyright 2026 The base64-rattle Authors
+-- Copyright 2026 The data-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What one step of each loop does, and what the last symbols of a text allow.
+
+from Prim.Native.Nat use bit_and, bit_or, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.data_encoding.crate.proofs.B64Groups use bytes-append, encode-append, encode-cancel, starts-whole
+from Rattle.data_encoding.specs.Rfc use AreBytes, encode, padding, symbol
+from native.Bits use bit_and-eq-zero, bit_and-two-pow-sub-one, bit_or-eq-add
+from native.List use drop, get_elem?, length, length-append
+from std.Bool use Bool
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Bits of a byte
+
+join : (k a b : ℕ) → a % 2 ^ k ≡ 0 → b < 2 ^ k → bit_or a b ≡ a + b
+join k a b whole small = bit_or-eq-add a b (bit_and-eq-zero k a b whole small)
+
+pub low-2 : (x : ℕ) → bit_and x 3 ≡ x % 4
+low-2 x = bit_and-two-pow-sub-one 2 x
+
+pub low-4 : (x : ℕ) → bit_and x 15 ≡ x % 16
+low-4 x = bit_and-two-pow-sub-one 4 x
+
+pub low-6 : (x : ℕ) → bit_and x 63 ≡ x % 64
+low-6 x = bit_and-two-pow-sub-one 6 x
+
+pub second-alone : (x : ℕ) → bit_and x 3 * 2 ^ 4 % 2 ^ 8 ≡ x % 4 * 16
+second-alone x = ap (λ n. n * 16 % 256) (low-2 x) ∙ omega
+
+pub second-bits : (x y : ℕ) → y < 256 →
+    bit_or (bit_and x 3 * 2 ^ 4 % 2 ^ 8) (y / 2 ^ 4) ≡ x % 4 * 16 + y / 16
+second-bits x y small =
+    ap (λ n. bit_or n (y / 16)) (second-alone x) ∙ join 4 (x % 4 * 16) (y / 16) omega omega
+
+pub third-alone : (y : ℕ) → bit_and y 15 * 2 ^ 2 % 2 ^ 8 ≡ y % 16 * 4
+third-alone y = ap (λ n. n * 4 % 256) (low-4 y) ∙ omega
+
+pub third-bits : (y z : ℕ) → z < 256 →
+    bit_or (bit_and y 15 * 2 ^ 2 % 2 ^ 8) (z / 2 ^ 6) ≡ y % 16 * 4 + z / 64
+third-bits y z small =
+    ap (λ n. bit_or n (z / 64)) (third-alone y) ∙ join 2 (y % 16 * 4) (z / 64) omega omega
+
+pub byte-1 : (a b : ℕ) → a < 64 → b < 64 →
+    bit_or (a * 2 ^ 2 % 2 ^ 8) (b / 2 ^ 4) ≡ a * 4 + b / 16
+byte-1 a b sa sb =
+    let whole : a * 4 % 256 ≡ a * 4 = omega in
+      ap (λ n. bit_or n (b / 16)) whole ∙ join 2 (a * 4) (b / 16) omega omega
+
+pub byte-2 : (b c : ℕ) → c < 64 →
+    bit_or (bit_and b 15 * 2 ^ 4 % 2 ^ 8) (c / 2 ^ 2) ≡ b % 16 * 16 + c / 4
+byte-2 b c sc =
+    let whole : bit_and b 15 * 16 % 256 ≡ b % 16 * 16 = ap (λ n. n * 16 % 256) (low-4 b) ∙ omega in
+      ap (λ n. bit_or n (c / 4)) whole ∙ join 4 (b % 16 * 16) (c / 4) omega omega
+
+pub byte-3 : (c d : ℕ) → d < 64 → bit_or (bit_and c 3 * 2 ^ 6 % 2 ^ 8) d ≡ c % 4 * 64 + d
+byte-3 c d sd =
+    let whole : bit_and c 3 * 64 % 256 ≡ c % 4 * 64 = ap (λ n. n * 64 % 256) (low-2 c) ∙ omega in
+      ap (λ n. bit_or n d) whole ∙ join 6 (c % 4 * 64) d omega omega
+
+-- ---- What a slice holds
+
+pub front-1 : (l : List ℕ) (a : ℕ) → get_elem? l 0 ≡ some a → l ≡ a ∷ drop 1 l
+front-1 [] a is = absurd cc
+front-1 (x ∷ l) a is = cc
+
+pub front-2 : (l : List ℕ) (a b : ℕ) → get_elem? l 0 ≡ some a → get_elem? l 1 ≡ some b →
+    l ≡ a ∷ b ∷ drop 2 l
+front-2 [] a b ia ib = absurd cc
+front-2 (x ∷ l) a b ia ib = let rest : l ≡ b ∷ drop 1 l = front-1 l b ib in cc
+
+pub front-3 : (l : List ℕ) (a b c : ℕ) → get_elem? l 0 ≡ some a → get_elem? l 1 ≡ some b →
+    get_elem? l 2 ≡ some c → l ≡ a ∷ b ∷ c ∷ drop 3 l
+front-3 [] a b c ia ib ic = absurd cc
+front-3 (x ∷ l) a b c ia ib ic = let rest : l ≡ b ∷ c ∷ drop 2 l = front-2 l b c ib ic in cc
+
+pub front-4 : (l : List ℕ) (a b c d : ℕ) → get_elem? l 0 ≡ some a → get_elem? l 1 ≡ some b →
+    get_elem? l 2 ≡ some c → get_elem? l 3 ≡ some d → l ≡ a ∷ b ∷ c ∷ d ∷ drop 4 l
+front-4 [] a b c d ia ib ic is = absurd cc
+front-4 (x ∷ l) a b c d ia ib ic is =
+    let rest : l ≡ b ∷ c ∷ d ∷ drop 3 l = front-3 l b c d ib ic is in cc
+
+pub nothing-left : (l : List ℕ) → length l ≡ 0 → l ≡ []
+nothing-left [] size = refl
+nothing-left (x ∷ l) size = absurd omega
+
+-- ---- Encoding
+
+pub encode-step : (u p : Bool) (t t1 t2 t3 t4 rest rest2 : List ℕ) (x y z s1 s2 s3 s4 : ℕ) →
+    get_elem? rest 0 ≡ some x → get_elem? rest 1 ≡ some y → get_elem? rest 2 ≡ some z → y < 256 →
+    z < 256 → s1 ≡ symbol u (x / 2 ^ 2) →
+    s2 ≡ symbol u (bit_or (bit_and x 3 * 2 ^ 4 % 2 ^ 8) (y / 2 ^ 4)) →
+    s3 ≡ symbol u (bit_or (bit_and y 15 * 2 ^ 2 % 2 ^ 8) (z / 2 ^ 6)) →
+    s4 ≡ symbol u (bit_and z 63) → t1 ≡ t ++ [ s1 ] → t2 ≡ t1 ++ [ s2 ] → t3 ≡ t2 ++ [ s3 ] →
+    t4 ≡ t3 ++ [ s4 ] → rest2 ≡ drop 3 rest → t4 ++ encode u p rest2 ≡ t ++ encode u p rest
+encode-step u p t t1 t2 t3 t4 rest rest2 x y z s1 s2 s3 s4 ix iy iz hy hz e1 e2 e3 e4 p1 p2 p3 p4 is_rest =
+    let f2 : s2 ≡ symbol u (x % 4 * 16 + y / 16) = e2 ∙ ap (symbol u) (second-bits x y hy) in
+    let f3 : s3 ≡ symbol u (y % 16 * 4 + z / 64) = e3 ∙ ap (symbol u) (third-bits y z hz) in
+    let f4 : s4 ≡ symbol u (z % 64) = e4 ∙ ap (symbol u) (low-6 z) in
+    let all : rest ≡ x ∷ y ∷ z ∷ rest2 =
+      front-3 rest x y z ix iy iz ∙ ap (λ l. x ∷ y ∷ z ∷ l) (sym is_rest) in
+      rw (all, p4, p3, p2, p1, f2, f3, f4, e1)
+        (simp append_assoc refl)
+
+pub encode-one : (u p : Bool) (t t1 t2 rest : List ℕ) (x s1 s2 : ℕ) → get_elem? rest 0 ≡ some x →
+    length rest ≡ 1 → s1 ≡ symbol u (x / 2 ^ 2) → s2 ≡ symbol u (bit_and x 3 * 2 ^ 4 % 2 ^ 8) →
+    t1 ≡ t ++ [ s1 ] → t2 ≡ t1 ++ [ s2 ] → t2 ++ padding p [ 61, 61 ] ≡ t ++ encode u p rest
+encode-one u p t t1 t2 rest x s1 s2 ix size e1 e2 p1 p2 =
+    let f2 : s2 ≡ symbol u (x % 4 * 16) = e2 ∙ ap (symbol u) (second-alone x) in
+    let none : drop 1 rest ≡ [] = nothing-left (drop 1 rest) (grind (front-1 rest x ix)) in
+    let all : rest ≡ [ x ] = front-1 rest x ix ∙ ap (λ l. x ∷ l) none in
+      rw (all, p2, p1, f2, e1) (simp append_assoc refl)
+
+pub encode-two : (u p : Bool) (t t1 t2 t3 rest : List ℕ) (x y s1 s2 s3 : ℕ) →
+    get_elem? rest 0 ≡ some x → get_elem? rest 1 ≡ some y → length rest ≡ 2 → y < 256 →
+    s1 ≡ symbol u (x / 2 ^ 2) → s2 ≡ symbol u (bit_or (bit_and x 3 * 2 ^ 4 % 2 ^ 8) (y / 2 ^ 4)) →
+    s3 ≡ symbol u (bit_and y 15 * 2 ^ 2 % 2 ^ 8) → t1 ≡ t ++ [ s1 ] → t2 ≡ t1 ++ [ s2 ] →
+    t3 ≡ t2 ++ [ s3 ] → t3 ++ padding p [ 61 ] ≡ t ++ encode u p rest
+encode-two u p t t1 t2 t3 rest x y s1 s2 s3 ix iy size hy e1 e2 e3 p1 p2 p3 =
+    let f2 : s2 ≡ symbol u (x % 4 * 16 + y / 16) = e2 ∙ ap (symbol u) (second-bits x y hy) in
+    let f3 : s3 ≡ symbol u (y % 16 * 4) = e3 ∙ ap (symbol u) (third-alone y) in
+    let none : drop 2 rest ≡ [] = nothing-left (drop 2 rest) (grind (front-2 rest x y ix iy)) in
+    let all : rest ≡ [ x, y ] = front-2 rest x y ix iy ∙ ap (λ l. x ∷ y ∷ l) none in
+      rw (all, p3, p2, p1, f2, f3, e1) (simp append_assoc refl)
+
+-- ---- Decoding whole groups
+
+-- Three bytes made of four values encode to the four symbols.
+pub group-back : (u p : Bool) (a b c d sa sb sc sd : ℕ) (more : List ℕ) → a < 64 → b < 64 → c < 64 →
+    d < 64 → symbol u a ≡ sa → symbol u b ≡ sb → symbol u c ≡ sc → symbol u d ≡ sd →
+    encode u p ((a * 4 + b / 16) ∷ (b % 16 * 16 + c / 4) ∷ (c % 4 * 64 + d) ∷ more)
+      ≡ sa ∷ sb ∷ sc ∷ sd ∷ encode u p more
+group-back u p a b c d sa sb sc sd more ha hb hc hd ea eb ec ed =
+    let one : (a * 4 + b / 16) / 4 ≡ a = omega in
+    let two : (a * 4 + b / 16) % 4 * 16 + (b % 16 * 16 + c / 4) / 16 ≡ b = omega in
+    let three : (b % 16 * 16 + c / 4) % 16 * 4 + (c % 4 * 64 + d) / 64 ≡ c = omega in
+    let four : (c % 4 * 64 + d) % 64 ≡ d = omega in
+      rw (one, two, three, four, ea, eb, ec, ed) refl
+
+pub decode-step : (u p : Bool) (done done1 done2 done3 rest rest2 text : List ℕ)
+    (sa sb sc sd a b c d : ℕ) → AreBytes done → length done % 3 ≡ 0 →
+    encode u p done ++ rest ≡ text → get_elem? rest 0 ≡ some sa → get_elem? rest 1 ≡ some sb →
+    get_elem? rest 2 ≡ some sc → get_elem? rest 3 ≡ some sd → a < 64 → b < 64 → c < 64 → d < 64 →
+    symbol u a ≡ sa → symbol u b ≡ sb → symbol u c ≡ sc → symbol u d ≡ sd →
+    done1 ≡ done ++ [ bit_or (a * 2 ^ 2 % 2 ^ 8) (b / 2 ^ 4) ] →
+    done2 ≡ done1 ++ [ bit_or (bit_and b 15 * 2 ^ 4 % 2 ^ 8) (c / 2 ^ 2) ] →
+    done3 ≡ done2 ++ [ bit_or (bit_and c 3 * 2 ^ 6 % 2 ^ 8) d ] → rest2 ≡ drop 4 rest →
+    AreBytes done3 × (length done3 % 3 ≡ 0) × (encode u p done3 ++ rest2 ≡ text)
+decode-step u p done done1 done2 done3 rest rest2 text sa sb sc sd a b c d fine whole so_far ia ib ic
+    is ha hb hc hd ea eb ec ed p1 p2 p3 is_rest =
+    let x : ℕ = a * 4 + b / 16 in
+    let y : ℕ = b % 16 * 16 + c / 4 in
+    let z : ℕ = c % 4 * 64 + d in
+    let all : done3 ≡ done ++ [ x, y, z ] =
+      p3 ∙ rw (p2, p1, byte-1 a b ha hb, byte-2 b c hc, byte-3 c d hd)
+        (simp append_assoc refl) in
+    let front : rest ≡ sa ∷ sb ∷ sc ∷ sd ∷ rest2 =
+      front-4 rest sa sb sc sd ia ib ic is ∙ ap (λ l. sa ∷ sb ∷ sc ∷ sd ∷ l) (sym is_rest) in
+    let size : length done ≡ 3 * (length done / 3) = omega in
+    let encoded : encode u p done3 ≡ encode u p done ++ [ sa, sb, sc, sd ] =
+      ap (encode u p) all ∙ encode-append u p (length done / 3) done [ x, y, z ] size
+      ∙ ap (λ l. encode u p done ++ l) (group-back u p a b c d sa sb sc sd [] ha hb hc hd ea eb ec ed) in
+    let sized : length done3 ≡ length done + 3 = ap length all ∙ length-append done [ x, y, z ] in
+    let bytes : AreBytes [ x, y, z ] = (omega, (omega, (omega, tt))) in
+      (rw all (bytes-append done [ x, y, z ] fine bytes), omega (sized, whole),
+      ap (λ l. l ++ rest2) encoded ∙ append_assoc (encode u p done) [ sa, sb, sc, sd ] rest2
+      ∙ ap (λ l. encode u p done ++ l) (sym front) ∙ so_far)
+
+-- If a symbol of a whole group has no value, no bytes encode to the text.
+pub refuses-group : (u p : Bool) (done rest text all : List ℕ) (a b c d : ℕ) → AreBytes done →
+    length done % 3 ≡ 0 → encode u p done ++ rest ≡ text → get_elem? rest 0 ≡ some a →
+    get_elem? rest 1 ≡ some b → get_elem? rest 2 ≡ some c → get_elem? rest 3 ≡ some d →
+    4 < length rest → AreBytes all → encode u p all ≡ text →
+    ((v : ℕ) × (v < 64) × (symbol u v ≡ a)) × ((v : ℕ) × (v < 64) × (symbol u v ≡ b))
+      × ((v : ℕ) × (v < 64) × (symbol u v ≡ c))
+      × ((v : ℕ) × (v < 64) × (symbol u v ≡ d))
+refuses-group u p done rest text all a b c d fine whole so_far ia ib ic is long bytes same =
+    let size : length done ≡ 3 * (length done / 3) = omega in
+    let front : rest ≡ a ∷ b ∷ c ∷ d ∷ drop 4 rest = front-4 rest a b c d ia ib ic is in
+    let cut : (more : List ℕ) × (all ≡ done ++ more) × AreBytes more × (encode u p more ≡ rest) =
+      encode-cancel u p (length done / 3) done all rest size fine bytes (same ∙ sym so_far) in
+    let sized : length rest ≡ length (drop 4 rest) + 4 = ap length front ∙ omega in
+      starts-whole u p cut.0 a b c d (drop 4 rest) cut.2 (omega (sized, long)) (cut.3 ∙ front)
+
+-- What the last symbols decide, the whole text decides.
+pub finish-decodes : (u p : Bool) (done rest text more all : List ℕ) → AreBytes done →
+    length done % 3 ≡ 0 → encode u p done ++ rest ≡ text → all ≡ done ++ more → AreBytes more →
+    encode u p more ≡ rest → AreBytes all × (encode u p all ≡ text)
+finish-decodes u p done rest text more all fine whole so_far is_all bytes same =
+    let size : length done ≡ 3 * (length done / 3) = omega in
+      (rw is_all (bytes-append done more fine bytes),
+      ap (encode u p) is_all ∙ encode-append u p (length done / 3) done more size
+      ∙ ap (λ l. encode u p done ++ l) same ∙ so_far)
+
+pub finish-cut : (u p : Bool) (done rest text all : List ℕ) → AreBytes done →
+    length done % 3 ≡ 0 → encode u p done ++ rest ≡ text → AreBytes all → encode u p all ≡ text →
+    (more : List ℕ) × (all ≡ done ++ more) × AreBytes more × (encode u p more ≡ rest)
+finish-cut u p done rest text all fine whole so_far bytes same =
+    encode-cancel u p (length done / 3) done all rest omega fine bytes (same ∙ sym so_far)

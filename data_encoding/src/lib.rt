@@ -12,6 +12,9 @@
 
 use std::fmt;
 
+mod hex;
+mod wide;
+
 ghost { from native.List use get_or, set };
 
 /// An encoding: the character of each symbol, the table that reads a character, the width of a symbol in bits, the
@@ -268,6 +271,207 @@ impl Encoding {
         x
     }
 
+    /// Which of the two alphabets of RFC 4648 the symbols are, if any: `Some(true)` for the URL one.
+    fn base64_alphabet(&self) -> Option<bool>
+        ensures {
+            (u : Bool) → result ≡ Some u → (v : ℕ) → v < 64 → get_or self.now.symbols v 0 ≡ specs.rfc_symbol u v
+        }
+    {
+        let u = self.symbols[62] == b'-';
+        let alphabet = if u { &wide::URL_SAFE_ALPHABET } else { &wide::STANDARD_ALPHABET };
+        let mut v: usize = 0;
+        'symbols: while v < 64 {
+            if self.symbols[v] != alphabet[v] {
+                return None;
+            }
+            v += 1;
+        }
+        Some(u)
+    }
+
+    /// Which of the two alphabets of RFC 4648 the table of values reads as their values, if any: `Some(true)` for the
+    /// URL one. Other characters may be read too; the vector code then leaves them to the plain one.
+    fn base64_values(&self) -> Option<bool>
+        ensures { (u : Bool) → result ≡ Some u → (v : ℕ) → v < 64 → get_or self.now.values (specs.rfc_symbol u v) 128 ≡ v }
+    {
+        let u = self.values[b'-' as usize] == 62;
+        let alphabet = if u { &wide::URL_SAFE_ALPHABET } else { &wide::STANDARD_ALPHABET };
+        let mut v: usize = 0;
+        'symbols: while v < 64 {
+            if self.values[alphabet[v] as usize] as usize != v {
+                return None;
+            }
+            v += 1;
+        }
+        Some(u)
+    }
+
+    /// Reads groups of 8 whole blocks of padded base 64 with the vector code of `wide`, as `decode` does, while the 32
+    /// characters are all symbols of an alphabet of RFC 4648 that the table reads, and says how many blocks.
+    fn read_vectors(&self, t: &[u8], out: &mut Vec<u8>) -> usize
+        requires { (self.now.bit ≡ 6) × (self.now.msb ≡ true) × (out.old ≡ []) }
+        ensures {
+            (4 * result ≤ length t.now) × (specs.pad_blocks 6 true self.now.ctb self.now.values t.now result ≡ Ok out.new)
+        }
+    {
+        if t.len() < 32 {
+            return 0;
+        }
+        let mut k: usize = 0;
+        if let Some(u) = self.base64_values() {
+            'vectors: while 4 * k + 32 <= t.len() {
+                let Some(group) = wide::decode(u, t.split_at(4 * k).1) else { break };
+                out.extend_from_bytes(group.as_array().split_at(24).0);
+                k += 8;
+            }
+        }
+        k
+    }
+
+    /// Reads groups of 8 whole blocks of base 64 of the `n` characters from `s` with the vector code of `wide`, as
+    /// `part6` does, while the 32 characters are all symbols of an alphabet of RFC 4648 that the table reads, and says
+    /// how many blocks.
+    fn part_vectors(&self, t: &[u8], s: usize, n: usize, out: &mut Vec<u8>) -> usize
+        requires { (self.now.bit ≡ 6) × (self.now.msb ≡ true) × (s + n ≤ length t.now) }
+        ensures { (4 * result ≤ n) × (out.new ≡ out.old ++ specs.bytes 6 true self.now.values t.now s n result) }
+    {
+        if n < 32 {
+            return 0;
+        }
+        let mut k: usize = 0;
+        if let Some(u) = self.base64_values() {
+            'vectors: while 4 * k + 32 <= n {
+                let Some(group) = wide::decode(u, t.split_at(s + 4 * k).1) else { break };
+                out.extend_from_bytes(group.as_array().split_at(24).0);
+                k += 8;
+            }
+        }
+        k
+    }
+
+    /// How many of the `n` characters from `s` the vector code of `wide` or `hex` finds to be symbols, 32 at a time
+    /// from the start, for base 64 and hexadecimal with a table that reads an alphabet that it knows. `first_bad`
+    /// scans the rest one at a time.
+    fn good_vectors(&self, t: &[u8], s: usize, n: usize) -> usize
+        requires { s + n ≤ length t.now }
+        ensures { (result ≤ n) × (specs.first_bad self.now.bit self.now.values t.now s result ≡ None) }
+    {
+        if n < 32 {
+            return 0;
+        }
+        let mut j: usize = 0;
+        if self.bit == 6 {
+            if let Some(u) = self.base64_values() {
+                'groups: while j + 32 <= n {
+                    let Some(_group) = wide::decode(u, t.split_at(s + j).1) else { break };
+                    j += 32;
+                }
+            }
+        } else if self.bit == 4 {
+            if let Some(u) = self.hex_values() {
+                'pairs: while j + 32 <= n {
+                    let Some(_bytes) = hex::decode(u, t.split_at(s + j).1) else { break };
+                    j += 32;
+                }
+            }
+        }
+        j
+    }
+
+    /// Which case of hexadecimal the symbols are, if they are its digits: `Some(true)` for upper case.
+    fn hex_alphabet(&self) -> Option<bool>
+        ensures { (u : Bool) → result ≡ Some u → (v : ℕ) → v < 16 → get_or self.now.symbols v 0 ≡ specs.hex_symbol u v }
+    {
+        let u = self.symbols[10] == b'A';
+        let digits = if u { &hex::UPPER_DIGITS } else { &hex::LOWER_DIGITS };
+        let mut v: usize = 0;
+        'digits: while v < 16 {
+            if self.symbols[v] != digits[v] {
+                return None;
+            }
+            v += 1;
+        }
+        Some(u)
+    }
+
+    /// Writes hexadecimal 16 bytes at a time with the vector code of `hex`, as `write4` does, if the symbols are the
+    /// digits of one case, and says how many bytes.
+    fn write_hex(&self, input: &[u8], out: &mut Vec<u8>) -> usize
+        requires { (self.now.bit ≡ 4) × (self.now.msb ≡ true) }
+        ensures { (result ≤ length input.now) × (out.new ≡ out.old ++ specs.chars self.now.symbols 4 true input.now result) }
+    {
+        if input.len() < 16 {
+            return 0;
+        }
+        let mut k: usize = 0;
+        if let Some(u) = self.hex_alphabet() {
+            'vectors: while k + 16 <= input.len() {
+                out.extend_from_bytes(hex::encode(u, input.split_at(k).1).as_array());
+                k += 16;
+            }
+        }
+        k
+    }
+
+    /// Which case of hexadecimal the table of values reads as their values, if any: `Some(true)` for upper case.
+    /// Other characters may be read too; the vector code then leaves them to the plain one.
+    fn hex_values(&self) -> Option<bool>
+        ensures { (u : Bool) → result ≡ Some u → (v : ℕ) → v < 16 → get_or self.now.values (specs.hex_symbol u v) 128 ≡ v }
+    {
+        let u = self.values[b'a' as usize] != 10;
+        let digits = if u { &hex::UPPER_DIGITS } else { &hex::LOWER_DIGITS };
+        let mut v: usize = 0;
+        'digits: while v < 16 {
+            if self.values[digits[v] as usize] as usize != v {
+                return None;
+            }
+            v += 1;
+        }
+        Some(u)
+    }
+
+    /// Reads hexadecimal 32 digits at a time with the vector code of `hex`, as `part4` does, while they are digits of
+    /// one case that the table reads, and says how many bytes.
+    fn part_hex(&self, t: &[u8], s: usize, n: usize, out: &mut Vec<u8>) -> usize
+        requires { (self.now.bit ≡ 4) × (self.now.msb ≡ true) × (s + n ≤ length t.now) }
+        ensures { (2 * result ≤ n) × (out.new ≡ out.old ++ specs.bytes 4 true self.now.values t.now s n result) }
+    {
+        if n < 32 {
+            return 0;
+        }
+        let mut k: usize = 0;
+        if let Some(u) = self.hex_values() {
+            'vectors: while 2 * k + 32 <= n {
+                let Some(group) = hex::decode(u, t.split_at(s + 2 * k).1) else { break };
+                out.extend_from_bytes(group.as_array());
+                k += 16;
+            }
+        }
+        k
+    }
+
+    /// Writes groups of 8 blocks of base 64 with the vector code of `wide`, as `write` does, if the symbols are an
+    /// alphabet of RFC 4648, and says how many blocks. It stops 8 bytes before the end, since the vector code reads 32.
+    fn write_vectors(&self, input: &[u8], out: &mut Vec<u8>) -> usize
+        requires { (self.now.bit ≡ 6) × (self.now.msb ≡ true) }
+        ensures {
+            (3 * result ≤ length input.now)
+            × (out.new ≡ out.old ++ specs.chars self.now.symbols 6 true input.now result)
+        }
+    {
+        if input.len() < 32 {
+            return 0;
+        }
+        let mut k: usize = 0;
+        if let Some(u) = self.base64_alphabet() {
+            'vectors: while 3 * k + 32 <= input.len() {
+                out.extend_from_bytes(wide::encode(u, input.split_at(3 * k).1).as_array());
+                k += 8;
+            }
+        }
+        k
+    }
+
     /// Writes the whole blocks of base 64, with the most significant bits first, as `write` does, and says how many.
     /// The width and the order are constants here, so each block is three loads, four shifts and four pushes.
     fn write6(&self, input: &[u8], out: &mut Vec<u8>) -> usize
@@ -277,7 +481,7 @@ impl Encoding {
         }
     {
         let full = input.len() / 3;
-        let mut k: usize = 0;
+        let mut k: usize = self.write_vectors(input, out);
         'whole: while k < full {
             let i = 3 * k;
             let x = (input[i] as u64) * 65536 + (input[i + 1] as u64) * 256 + input[i + 2] as u64;
@@ -298,7 +502,7 @@ impl Encoding {
         }
     {
         let full = input.len();
-        let mut k: usize = 0;
+        let mut k: usize = self.write_hex(input, out);
         'whole: while k < full {
             let x = input[k] as u64;
             out.push(self.symbols[((x >> 4) % 16) as usize]);
@@ -383,7 +587,7 @@ impl Encoding {
         requires { length input.now < 2 ^ 55 }
         ensures { result ≡ specs.encode self.now.symbols self.now.bit self.now.msb self.now.pad input.now }
     {
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(self.encode_len(input.len()));
         self.write(input, &mut out);
         unsafe { String::from_utf8_unchecked(out) }
     }
@@ -434,7 +638,7 @@ impl Encoding {
         ensures { result ≡ specs.first_bad self.now.bit self.now.values t.now s n }
     {
         let base = pow2(self.bit);
-        let mut j: usize = 0;
+        let mut j: usize = self.good_vectors(t, s, n);
         'scan: while j < n {
             if self.values[t[s + j] as usize] as u64 >= base {
                 return Some(j);
@@ -491,7 +695,7 @@ impl Encoding {
         ensures { (result ≡ n / 4) × (out.new ≡ out.old ++ specs.bytes 6 true self.now.values t.now s n result) }
     {
         let full = n / 4;
-        let mut k: usize = 0;
+        let mut k: usize = self.part_vectors(t, s, n, out);
         'whole: while k < full {
             let i = s + 4 * k;
             let a = self.values[t[i] as usize] as u64;
@@ -517,7 +721,7 @@ impl Encoding {
         ensures { (result ≡ n / 2) × (out.new ≡ out.old ++ specs.bytes 4 true self.now.values t.now s n result) }
     {
         let full = n / 2;
-        let mut k: usize = 0;
+        let mut k: usize = self.part_hex(t, s, n, out);
         'whole: while k < full {
             let i = s + 2 * k;
             let a = self.values[t[i] as usize] as u64;
@@ -627,7 +831,7 @@ impl Encoding {
         }
     {
         let full = t.len() / 4;
-        let mut k: usize = 0;
+        let mut k: usize = self.read_vectors(t, out);
         'whole: while k < full {
             let i = 4 * k;
             let a = self.values[t[i] as usize] as u64;

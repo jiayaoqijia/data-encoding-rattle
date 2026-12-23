@@ -1,0 +1,126 @@
+-- Copyright 2026 The base64-rattle Authors
+-- Copyright 2026 The data-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Vectors as the lists of their lanes: one lane of each operation, and the bytes of words.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.data_encoding.specs.Rfc use AreBytes
+from Rattle.core.specs.Lemmas.Numbers.Simd use get_or-zip_with
+from Rattle.core.specs.Numbers.Lanes use SwizzlesBlocks
+from Rattle.core.specs.Numbers.Simd use all
+from native.Bool use eqb
+from native.List use
+    drop, get_or, get_or-append, get_or-append_right, get_or-drop, get_or-eq_default, get_or-map_of_lt,
+    get_or-replicate, get_or-take, length, length-drop, length-replicate, length-take_of_le, replicate, take
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], zip_with, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- A check of every number below a bound, which the proof checker computes
+
+abbrev pub every : ℕ → (ℕ → Bool) → Bool
+every zero _ = true
+every (suc n) test = test n && every n test
+
+pub every_is : (n : ℕ) (test : ℕ → Bool) (i : ℕ) → every n test ≡ true → i < n → test i ≡ true
+every_is zero test i _ below = absurd omega
+every_is (suc n) test i fine below =
+    let here : test n ≡ true = grind_qf only fine in
+    let others : every n test ≡ true = grind_qf only fine in
+    let cases : (i ≡ n) ⊎ (i < n) = omega in
+      elim cases [ inl same ↦ ap test same ∙ here | inr less ↦ every_is n test i others less ]
+
+-- ---- One lane
+
+pub lane_of : {f : ℕ → ℕ → ℕ} {a b out : List ℕ} {n : ℕ} (i : ℕ) → length a ≡ n → length b ≡ n →
+    i < n → out ≡ zip_with f a b → get_or out i 0 ≡ f (get_or a i 0) (get_or b i 0)
+lane_of {f} {a} {b} i la lb below is =
+    ap (λ l. get_or l i 0) is
+    ∙ get_or-zip_with f a b i 0 0 0 (omega only (la, below)) (omega only (lb, below))
+
+-- The other vector has the same number in each lane.
+pub lane_with : {f : ℕ → ℕ → ℕ} {a same out : List ℕ} {n : ℕ} (c i : ℕ) → length a ≡ n → i < n →
+    same ≡ replicate n c → out ≡ zip_with f a same → get_or out i 0 ≡ f (get_or a i 0) c
+lane_with {f} {a} {same} {out} {n} c i la below splat is =
+    lane_of {f = f} {a = a} {b = same} {out = out} {n = n} i la
+      (ap length splat ∙ length-replicate n c) below is
+    ∙ ap (f (get_or a i 0)) (ap (λ l. get_or l i 0) splat ∙ get_or-replicate c 0 n below)
+
+pub in_block : (size block place : ℕ) (l : List ℕ) (d : ℕ) → place < size →
+    get_or l (size * block + place) d ≡ get_or (take size (drop (size * block) l)) place d
+in_block size block place l d below =
+    sym (get_or-take size (drop (size * block) l) place d below ∙ get_or-drop (size * block) l place d)
+
+-- A lookup in blocks of 16, where both blocks have tables.
+pub looked_up : (table indices out : List ℕ) (i : ℕ) → length indices ≡ 32 → i < 32 →
+    SwizzlesBlocks 16 2 table indices out →
+    get_or out i 0 ≡ get_or (take 16 (drop (16 * (i / 16)) table)) (get_or indices i 0) 0
+looked_up table indices out i size below is =
+    let place : i ≡ 16 * (i / 16) + i % 16 = omega in
+    let inside : i % 16 < 16 = omega in
+    let own : List ℕ = take 16 (drop (16 * (i / 16)) indices) in
+    let long : length own ≡ 16 =
+      length-take_of_le 16 (drop (16 * (i / 16)) indices)
+        (omega only (length-drop (16 * (i / 16)) indices, size, below)) in
+      ap (λ n. get_or out n 0) place ∙ in_block 16 (i / 16) (i % 16) out 0 inside
+      ∙ ap (λ l. get_or l (i % 16) 0) (is (i / 16) omega)
+      ∙ get_or-map_of_lt own 0 0 (i % 16) (λ n. get_or (take 16 (drop (16 * (i / 16)) table)) n 0)
+          (omega only (long, inside))
+      ∙ ap (λ n. get_or (take 16 (drop (16 * (i / 16)) table)) n 0)
+          (sym (ap (λ n. get_or indices n 0) place ∙ in_block 16 (i / 16) (i % 16) indices 0 inside))
+
+-- ---- All lanes
+
+pub all_same : (a b : List ℕ) → length a ≡ length b → all (zip_with eqb a b) ≡ true → a ≡ b
+unfolding zip_with
+all_same [] [] _ _ = refl
+all_same [] (_ ∷ _) size _ = absurd omega
+all_same (_ ∷ _) [] size _ = absurd omega
+all_same (x ∷ a) (y ∷ b) size same =
+    let first : x ≡ y = grind_qf only same in
+    let rest : all (zip_with eqb a b) ≡ true = grind_qf only same in
+      rw first (ap (λ l. y ∷ l) (all_same a b omega rest))
+
+pub one_differs : (a b : List ℕ) → length a ≡ length b → all (zip_with eqb a b) ≡ false →
+    (i : ℕ) × (i < length a) × (get_or a i 0 ≢ get_or b i 0)
+unfolding zip_with
+one_differs [] [] _ clash = absurd cc
+one_differs [] (_ ∷ _) size _ = absurd omega
+one_differs (_ ∷ _) [] size _ = absurd omega
+one_differs (x ∷ a) (y ∷ b) size differ = go (one_differs a b omega) (eqb x y) refl
+  where
+    go : (all (zip_with eqb a b) ≡ false → (i : ℕ) × (i < length a) × (get_or a i 0 ≢ get_or b i 0)) →
+        (e : Bool) → eqb x y ≡ e →
+        (i : ℕ) × (i < length (x ∷ a)) × (get_or (x ∷ a) i 0 ≢ get_or (y ∷ b) i 0)
+    go _ false apart = (0, omega, λ same. grind_qf only (apart, same))
+    go later true yes_same =
+        let found : (i : ℕ) × (i < length a) × (get_or a i 0 ≢ get_or b i 0) =
+          later (grind_qf only (differ, yes_same)) in
+          (suc found.0, omega only (found.1), found.2)
+
+-- No lane is past a bound that the lanes of the list meet.
+pub everywhere : (l : List ℕ) (n bound : ℕ) → length l ≡ n → 0 < bound →
+    ((i : ℕ) → i < n → get_or l i 0 < bound) → (i : ℕ) → get_or l i 0 < bound
+everywhere l n bound size some each i =
+    let cases : (i < n) ⊎ (n ≤ i) = omega in
+      elim cases [
+        | inl less ↦ each i less
+        | inr more ↦ rw (get_or-eq_default l 0 {n = i} (omega only (size, more))) some
+      ]
+
+-- The same for a list laid before itself, as a shuffle of one vector has it.
+pub twice_everywhere : (l : List ℕ) (bound : ℕ) → ((i : ℕ) → get_or l i 0 < bound) →
+    (i : ℕ) → get_or (l ++ l) i 0 < bound
+twice_everywhere l bound each i =
+    let cases : (i < length l) ⊎ (length l ≤ i) = omega in
+      elim cases [
+        | inl less ↦ rw (get_or-append l l 0 i less) (each i)
+        | inr more ↦ rw (get_or-append_right l l 0 i more) (each _)
+      ]
+
+pub bytes_of : (n : ℕ) (l : List ℕ) → ((i : ℕ) → get_or l i 0 < 256) → AreBytes (take n l)
+bytes_of zero l each = tt
+bytes_of (suc n) [] each = tt
+bytes_of (suc n) (x ∷ l) each = (each 0, bytes_of n l λ i. each (suc i))

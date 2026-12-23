@@ -1,0 +1,127 @@
+// Copyright 2026 The base64-rattle Authors
+// Copyright 2026 The data-encoding-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Eight groups at a time, in vectors of 32 bytes: 24 bytes to 32 symbols, and back.
+
+use core::simd::ToBytes;
+use core::simd::prelude::*;
+
+ghost { from std.List use map };
+ghost { from native.List use get_elem?, get_or };
+
+// ---- Encoding
+
+/// The two alphabets, as `Encoding` holds its symbols.
+pub(crate) const STANDARD_ALPHABET: [u8; 64] = *b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+pub(crate) const URL_SAFE_ALPHABET: [u8; 64] = *b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// The text of the first 24 bytes. It reads 8 more.
+#[inline(always)]
+pub(crate) fn encode(is_url_safe: bool, bytes: &[u8]) -> u8x32
+    requires { 32 ≤ length bytes.now }
+    ensures { (p : Bool) → result ≡ specs.rfc_encode is_url_safe p (take 24 bytes.now) }
+{
+    symbols(is_url_safe, split(u8x32::from_slice(bytes)))
+}
+
+/// Cuts each three bytes into four values of 6 bits.
+#[inline(always)]
+fn split(bytes: u8x32) -> u8x32
+    ensures small { (i : ℕ) → get_or result i 0 < 64 }
+    ensures splits { (u p : Bool) → specs.rfc_encode u p (take 24 bytes) ≡ map (specs.rfc_symbol u) result }
+{
+    // Each word has the three bytes as one number, with the first byte highest. Its top byte is of no use.
+    let groups = u32x8::from_le_bytes(bytes.swizzle([
+        2, 1, 0, 0, 5, 4, 3, 0, 8, 7, 6, 0, 11, 10, 9, 0, 14, 13, 12, 0, 17, 16, 15, 0, 20, 19, 18, 0, 23, 22, 21, 0,
+    ]));
+    let a = groups >> u32x8::splat(18) & u32x8::splat(0x3f);
+    let b = groups >> u32x8::splat(4) & u32x8::splat(0x3f00);
+    let c = groups << u32x8::splat(10) & u32x8::splat(0x3f0000);
+    let d = groups << u32x8::splat(24) & u32x8::splat(0x3f000000);
+    (a | b | c | d).to_le_bytes()
+}
+
+/// What to add to a value for its symbol, by the value's class: A to Z, a to z, ten digits, and two symbols.
+const STANDARD_STEPS: [u8; 32] = [
+    65, 71, 252, 252, 252, 252, 252, 252, 252, 252, 252, 252, 237, 240, 0, 0,
+    65, 71, 252, 252, 252, 252, 252, 252, 252, 252, 252, 252, 237, 240, 0, 0,
+];
+const URL_SAFE_STEPS: [u8; 32] = [
+    65, 71, 252, 252, 252, 252, 252, 252, 252, 252, 252, 252, 239, 32, 0, 0,
+    65, 71, 252, 252, 252, 252, 252, 252, 252, 252, 252, 252, 239, 32, 0, 0,
+];
+
+#[inline(always)]
+fn symbols(is_url_safe: bool, values: u8x32) -> u8x32
+    requires { (i : ℕ) → get_or values i 0 < 64 }
+    ensures { result ≡ map (specs.rfc_symbol is_url_safe) values }
+{
+    let steps = u8x32::from_array(if is_url_safe { URL_SAFE_STEPS } else { STANDARD_STEPS });
+    // 0 up to 25, 1 up to 51, and then one more for each value.
+    let is_past_z = values.saturating_sub(u8x32::splat(25)).simd_min(u8x32::splat(1));
+    let class = values.saturating_sub(u8x32::splat(51)) + is_past_z;
+    values + steps.swizzle_dyn_within::<16>(class)
+}
+
+// ---- Decoding
+
+/// The bytes of the first 32 symbols, in the first 24 lanes. `None` if one of them isn't a symbol.
+#[inline(always)]
+pub(crate) fn decode(is_url_safe: bool, text: &[u8]) -> Option<u8x32>
+    requires { 32 ≤ length text.now }
+    ensures decodes {
+        (bytes : List ℕ) → result ≡ Some bytes → specs.AreBytes (take 24 bytes)
+          × ((p : Bool) → specs.rfc_encode is_url_safe p (take 24 bytes) ≡ take 32 text.now)
+    }
+    ensures refuses {
+        result ≡ None → (i : ℕ) × (i < 32) × ((v : ℕ) → v < 64 → specs.rfc_symbol is_url_safe v ≢ get_or text.now i 0)
+    }
+{
+    let text = u8x32::from_slice(text);
+    let values = values(is_url_safe, text);
+    // A byte is a symbol if its value's symbol is that byte.
+    if symbols(is_url_safe, values).simd_eq(text).all() { Some(join(values)) } else { None }
+}
+
+/// What to add to a symbol for its value, by the symbol's upper four bits.
+const STANDARD_BACK: [u8; 32] = [
+    0, 0, 19, 4, 191, 191, 185, 185, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 19, 4, 191, 191, 185, 185, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+const URL_SAFE_BACK: [u8; 32] = [
+    0, 0, 17, 4, 191, 191, 185, 185, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 17, 4, 191, 191, 185, 185, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+
+/// The value of each symbol. For any other byte, it is some number below 64.
+#[inline(always)]
+fn values(is_url_safe: bool, text: u8x32) -> u8x32
+    ensures small { (i : ℕ) → get_or result i 0 < 64 }
+    ensures finds {
+        (i v : ℕ) → v < 64 → get_elem? text i ≡ Some (specs.rfc_symbol is_url_safe v) → get_elem? result i ≡ Some v
+    }
+{
+    let steps = u8x32::from_array(if is_url_safe { URL_SAFE_BACK } else { STANDARD_BACK });
+    let moved = text + steps.swizzle_dyn_within::<16>(text >> u8x32::splat(4));
+    // The last symbol shares its upper bits with others, so it goes apart.
+    let is_last = text.simd_eq(u8x32::splat(if is_url_safe { 95 } else { 47 }));
+    is_last.select(u8x32::splat(63), moved) & u8x32::splat(63)
+}
+
+/// Joins each four values into three bytes. The last 8 lanes are of no use.
+#[inline(always)]
+fn join(values: u8x32) -> u8x32
+    requires { (i : ℕ) → get_or values i 0 < 64 }
+    ensures bytes { specs.AreBytes (take 24 result) }
+    ensures joins { (u p : Bool) → specs.rfc_encode u p (take 24 result) ≡ map (specs.rfc_symbol u) values }
+{
+    let groups = u32x8::from_le_bytes(values);
+    let a = (groups & u32x8::splat(0x3f)) << u32x8::splat(18);
+    let b = (groups & u32x8::splat(0x3f00)) << u32x8::splat(4);
+    let c = (groups & u32x8::splat(0x3f0000)) >> u32x8::splat(10);
+    let d = groups >> u32x8::splat(24);
+    (a | b | c | d).to_le_bytes().swizzle([
+        2, 1, 0, 6, 5, 4, 10, 9, 8, 14, 13, 12, 18, 17, 16, 22, 21, 20, 26, 25, 24, 30, 29, 28, 3, 3, 3, 3, 3, 3, 3, 3,
+    ])
+}

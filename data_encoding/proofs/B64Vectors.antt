@@ -1,0 +1,329 @@
+-- Copyright 2026 The data-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The vector code of `wide` writes base 64 as RFC 4648 defines it (`specs/Rfc.antt`). With the symbols of one of its
+-- two alphabets, that is what the definition of this library says too: eight more blocks of `chars` are the RFC's text
+-- of their 24 bytes.
+from RattleGenerated.Prelude use ThisTarget
+mod B64Vectors ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.data_encoding.crate.contracts use wide-STANDARD_ALPHABET-value, wide-URL_SAFE_ALPHABET-value
+from Rattle.data_encoding.crate.needs use
+    impl-Encoding-base64_alphabet-symbols-init-goal, impl-Encoding-base64_alphabet-symbols-preserved-goal,
+    impl-Encoding-write_vectors-vectors-init-goal, impl-Encoding-write_vectors-vectors-preserved-goal,
+    impl-Encoding-write_vectors-returns-goal, impl-Encoding-base64_values-symbols-init-goal,
+    impl-Encoding-base64_values-symbols-preserved-goal, impl-Encoding-read_vectors-vectors-preserved-goal,
+    impl-Encoding-part_vectors-vectors-init-goal, impl-Encoding-part_vectors-vectors-preserved-goal,
+    impl-Encoding-part_vectors-returns-goal, impl-Encoding-part_vectors-returns-then-n-lt32-goal,
+    impl-Encoding-good_vectors-groups-preserved-goal
+from Rattle.data_encoding.crate.proofs.B64Reading use b64-small, good-steps, part-steps, read-steps
+from Rattle.data_encoding.specs use first_bad, value
+from Rattle.data_encoding.specs use bytes
+from native.List use take_of_length-le
+from Rattle.data_encoding.crate.proofs.B64Groups use encode-append
+from Rattle.data_encoding.crate.proofs.Steps use got-any
+from Rattle.data_encoding.specs.Rfc use symbol
+from std.Bool use false
+from Rattle.data_encoding.crate.proofs.Steps use length-gen
+from Rattle.data_encoding.crate.proofs.Wide use chars6-step, xblock6
+from Rattle.data_encoding.specs use at, chars, gen, pad_blocks, rfc_alphabet, rfc_encode, rfc_symbol, xblock
+from RattleGenerated.Prelude use Ok
+from native.List use
+    drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-drop, get_or-eq_default,
+    length, length-drop, length-take_of_le, take, take-suc
+from std.Bool use Bool, cond, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+the : (T : Type 0) → T → T
+the T t = t
+
+-- Every element of a list of bytes is below 256, also past its end.
+pub byte-at : (l : List ℕ) → ((i x : ℕ) → get_elem? l i ≡ some x → x < 2 ^ 8) → (i : ℕ) → at l i < 256
+byte-at l each i =
+    let fits : (i < length l) ⊎ (length l ≤ i) = omega in
+    elim fits [
+      | inl small ↦ each i (get_or l i 0) (get_elem?-eq-get_or l 0 small)
+      | inr large ↦ let none : get_or l i 0 ≡ 0 = get_or-eq_default l 0 large in omega only (none)
+    ]
+
+gen-at : (f : ℕ → ℕ) (n v : ℕ) → v < n → get_or (gen f n) v 0 ≡ f v
+gen-at f zero v small = absurd omega
+gen-at f (suc n) v small =
+    let size = length-gen f n in
+    let fits : (v < n) ⊎ (n ≤ v) = omega in
+    elim fits [
+      | inl below ↦ get_or-append (gen f n) [ f n ] 0 v (omega only (size, below)) ∙ gen-at f n v below
+      | inr same ↦
+        let at_end : v - length (gen f n) ≡ 0 = omega only (size, same, small) in
+        let is_n : n ≡ v = omega only (same, small) in
+          get_or-append_right (gen f n) [ f n ] 0 v (omega only (size, same))
+          ∙ ap (λ i. get_or [ f n ] i 0) at_end ∙ ap f is_n
+    ]
+
+-- The symbol of a value in an alphabet of RFC 4648.
+pub alphabet-at : (u : Bool) (v : ℕ) → v < 64 → get_or (rfc_alphabet u) v 0 ≡ rfc_symbol u v
+alphabet-at u v small = gen-at (rfc_symbol u) 64 v small
+
+-- One block: the four symbols that `chars` takes from the number of three bytes are the RFC's text of them.
+pub block-rfc : (u p : Bool) (syms : List ℕ) → ((v : ℕ) → v < 64 → get_or syms v 0 ≡ rfc_symbol u v)
+    → (a b c : ℕ) → a < 256 → b < 256 → c < 256 →
+    let x = a * 65536 + b * 256 + c in
+    [ get_or syms (x / 2 ^ 18 % 64) 0, get_or syms (x / 2 ^ 12 % 64) 0
+    , get_or syms (x / 2 ^ 6 % 64) 0, get_or syms (x / 1 % 64) 0 ]
+      ≡ rfc_encode u p (a ∷ b ∷ c ∷ [])
+block-rfc u p syms has a b c ha hb hc =
+    let x = a * 65536 + b * 256 + c in
+    let e1 : x / 2 ^ 18 % 64 ≡ a / 4 = omega in
+    let e2 : x / 2 ^ 12 % 64 ≡ a % 4 * 16 + b / 16 = omega in
+    let e3 : x / 2 ^ 6 % 64 ≡ b % 16 * 4 + c / 64 = omega in
+    let e4 : x / 1 % 64 ≡ c % 64 = omega in
+      rw (e1, e2, e3, e4, has (a / 4) omega, has (a % 4 * 16 + b / 16) omega,
+          has (b % 16 * 4 + c / 64) omega, has (c % 64) omega)
+        refl
+
+-- Three more bytes at the front.
+take-three : (m : List ℕ) (i : ℕ) → i + 3 ≤ length m →
+    take (i + 3) m ≡ take i m ++ (get_or m i 0 ∷ get_or m (i + 1) 0 ∷ get_or m (i + 2) 0 ∷ [])
+take-three m i long =
+    let s1 : i + 3 ≡ suc (i + 2) = omega in
+    let s2 : i + 2 ≡ suc (i + 1) = omega in
+    let s3 : i + 1 ≡ suc i = omega in
+    let t1 = take-suc m (i + 2) 0 (omega only long) in
+    let t2 = take-suc m (i + 1) 0 (omega only long) in
+    let t3 = take-suc m i 0 (omega only long) in
+    let a = get_or m i 0 in
+    let b = get_or m (i + 1) 0 in
+    let c = get_or m (i + 2) 0 in
+      ap (λ n. take n m) s1 ∙ t1 ∙ ap (λ t. t ++ [ c ]) (ap (λ n. take n m) s2 ∙ t2)
+      ∙ ap (λ t. (t ++ [ b ]) ++ [ c ]) (ap (λ n. take n m) s3 ∙ t3)
+      ∙ append_assoc (take i m ++ [ a ]) [ b ] [ c ] ∙ append_assoc (take i m) [ a ] (b ∷ c ∷ [])
+
+-- `j` more blocks from block `k`, while they are whole.
+steps : (u p : Bool) (A : List ℕ) → ((v : ℕ) → v < 64 → get_or A v 0 ≡ rfc_symbol u v)
+    → (l : List ℕ) (k : ℕ) → ((i : ℕ) → at l i < 256) → (j : ℕ) → 3 * k + 3 * j ≤ length l →
+    chars A 6 true l (k + j) ≡ chars A 6 true l k ++ rfc_encode u p (take (3 * j) (drop (3 * k) l))
+steps u p A has l k bytes zero long =
+    ap (chars A 6 true l) (the (k + 0 ≡ k) omega)
+    ∙ sym (append-nil (chars A 6 true l k))
+steps u p A has l k bytes (suc j) long =
+    let m = drop (3 * k) l in
+    let later = steps u p A has l k bytes j (omega only long) in
+    let size : length m ≡ length l - 3 * k = length-drop (3 * k) l in
+    let three = take-three m (3 * j) (omega only (size, long)) in
+    let ga : get_or m (3 * j) 0 ≡ at l (3 * (k + j)) = get_or-drop (3 * k) l (3 * j) 0 ∙ ap (at l) omega in
+    let gb : get_or m (3 * j + 1) 0 ≡ at l (3 * (k + j) + 1) =
+      get_or-drop (3 * k) l (3 * j + 1) 0 ∙ ap (at l) omega in
+    let gc : get_or m (3 * j + 2) 0 ≡ at l (3 * (k + j) + 2) =
+      get_or-drop (3 * k) l (3 * j + 2) 0 ∙ ap (at l) omega in
+    let a = at l (3 * (k + j)) in
+    let b = at l (3 * (k + j) + 1) in
+    let c = at l (3 * (k + j) + 2) in
+    let front : take (3 * suc j) m ≡ take (3 * j) m ++ (a ∷ b ∷ c ∷ []) =
+      ap (λ n. take n m) (the (3 * suc j ≡ 3 * j + 3) omega) ∙ three ∙ rw (ga, gb, gc) refl in
+    let block : chars A 6 true l ((k + j) + 1)
+        ≡ chars A 6 true l (k + j) ++ rfc_encode u p (a ∷ b ∷ c ∷ []) =
+      chars6-step A l (k + j) (omega only long)
+      ∙ ap (λ t. chars A 6 true l (k + j) ++ t)
+          (ap (λ x. get_or A (x / 2 ^ 18 % 64) 0 ∷ get_or A (x / 2 ^ 12 % 64) 0 ∷ get_or A (x / 2 ^ 6 % 64) 0
+                ∷ get_or A (x / 1 % 64) 0 ∷ [])
+              (xblock6 l (k + j))
+          ∙ block-rfc u p A has a b c (bytes (3 * (k + j))) (bytes (3 * (k + j) + 1)) (bytes (3 * (k + j) + 2))) in
+    let split : rfc_encode u p (take (3 * suc j) m)
+        ≡ rfc_encode u p (take (3 * j) m) ++ rfc_encode u p (a ∷ b ∷ c ∷ []) =
+      ap (rfc_encode u p) front
+      ∙ encode-append u p j (take (3 * j) m) (a ∷ b ∷ c ∷ [])
+          (length-take_of_le (3 * j) m (omega only (size, long))) in
+      ap (chars A 6 true l) (the (k + suc j ≡ (k + j) + 1) omega) ∙ block
+      ∙ ap (λ t. t ++ rfc_encode u p (a ∷ b ∷ c ∷ [])) later
+      ∙ append_assoc (chars A 6 true l k) (rfc_encode u p (take (3 * j) m)) (rfc_encode u p (a ∷ b ∷ c ∷ []))
+      ∙ ap (λ t. chars A 6 true l k ++ t) (sym split)
+
+-- Eight blocks at once, as the vector code writes them.
+pub vectors-step : (u p : Bool) (A : List ℕ) → ((v : ℕ) → v < 64 → get_or A v 0 ≡ rfc_symbol u v)
+    → (l : List ℕ) (k : ℕ) → ((i : ℕ) → at l i < 256) → 3 * k + 24 ≤ length l →
+    chars A 6 true l (k + 8) ≡ chars A 6 true l k ++ rfc_encode u p (take 24 (drop (3 * k) l))
+vectors-step u p A has l k bytes long = steps u p A has l k bytes 8 long
+
+-- ---- The answers
+
+alphabet-is {𝓁} : (u : Bool) → cond u (wide-URL_SAFE_ALPHABET-value {𝓁}) (wide-STANDARD_ALPHABET-value {𝓁}) ≡ rfc_alphabet u
+unfolding symbol
+alphabet-is true = refl
+alphabet-is false = refl
+
+pub impl-Encoding-base64_alphabet-symbols-init {𝓁} : impl-Encoding-base64_alphabet-symbols-init-goal {𝓁}
+impl-Encoding-base64_alphabet-symbols-init known =
+    ( omega
+    , elim known.if-u.branch [
+        | inl w ↦ rw (w.alphabet-is, w.if-u.is) (alphabet-is {𝓁} true)
+        | inr w ↦ rw (w.alphabet-is, w.if-u.is) (alphabet-is {𝓁} false)
+      ]
+    , λ w small. absurd omega )
+
+pub impl-Encoding-base64_alphabet-symbols-preserved {𝓁} : impl-Encoding-base64_alphabet-symbols-preserved-goal {𝓁}
+impl-Encoding-base64_alphabet-symbols-preserved known =
+    let inv = known.symbols.invariant in
+    let v = known.symbols.v in
+    let S = known.args.self.now.symbols in
+    let u = known.u.result in
+    ( omega (known.v.is, known.symbols-test.is), inv.1
+    , λ w small.
+        let fits : (w < v) ⊎ (w ≡ v) = omega (known.v.is, small) in
+        elim fits [
+          | inl below ↦ inv.2 w below
+          | inr same ↦
+            let mine : known.element-self-symbols-2.value ≡ get_or S v 0 = got-any {l = S} 0 known.element-self-symbols-2.is in
+            let theirs : known.element-alphabet.value ≡ get_or (rfc_alphabet u) v 0 =
+              got-any {l = known.if-u.alphabet.now} 0 known.element-alphabet.is ∙ ap (λ a. get_or a v 0) inv.1 in
+              ap (λ i. get_or S i 0) same ∙ sym mine ∙ known.if-symbols-alphabet.is ∙ theirs
+              ∙ alphabet-at u v (omega only known.symbols-test.is) ∙ ap (rfc_symbol u) (sym same)
+        ]
+    )
+
+pub impl-Encoding-write_vectors-vectors-init {𝓁} : impl-Encoding-write_vectors-vectors-init-goal {𝓁}
+impl-Encoding-write_vectors-vectors-init known =
+    ( omega, known.base64_alphabet.ensures.value known.in-Some.field-0 known.in-Some.is
+    , sym (append-nil known.args.out.old) )
+
+pub impl-Encoding-write_vectors-vectors-preserved {𝓁} : impl-Encoding-write_vectors-vectors-preserved-goal {𝓁}
+impl-Encoding-write_vectors-vectors-preserved known =
+    let inv = known.vectors.invariant in
+    let u = known.in-Some.field-0 in
+    let l = known.args.input.now in
+    let k = known.vectors.k in
+    let A = known.args.self.now.symbols in
+    let long : 3 * k + 24 ≤ length l = omega (known.vectors-test.is, known.len.ensures.value) in
+    let step = vectors-step u true A inv.1 l k (byte-at l known.ranges.input-items) long in
+    let group : known.as_array.result.now ≡ rfc_encode u true (take 24 (drop (3 * k) l)) =
+      known.as_array.ensures.value ∙ known.encode.ensures.value true
+      ∙ ap (λ t. rfc_encode u true (take 24 t)) known.split_at.ensures.rest in
+    let next : k + 8 ≡ known.k.result = sym known.k.is in
+    ( omega (known.k.is, known.vectors-test.is, known.len.ensures.value), inv.1
+    , known.extend_from_bytes.ensures.value ∙ ap (λ o. o ++ known.as_array.result.now) inv.2
+      ∙ ap (λ t. (known.args.out.old ++ chars A 6 true l k) ++ t) group
+      ∙ append_assoc known.args.out.old (chars A 6 true l k) (rfc_encode u true (take 24 (drop (3 * k) l)))
+      ∙ ap (λ t. known.args.out.old ++ t) (sym step)
+      ∙ ap (λ n. known.args.out.old ++ chars A 6 true l n) next )
+
+pub impl-Encoding-write_vectors-returns {𝓁} : impl-Encoding-write_vectors-returns-goal {𝓁}
+impl-Encoding-write_vectors-returns known =
+    elim known.after-match-base64_alphabet.branch [
+      | inl w ↦
+        rw (known.end-out, w.out-is, w.k-is) (omega only w.vectors.invariant.0, w.vectors.invariant.2)
+      | inr w ↦ rw (known.end-out, w.out-is, w.k-is) (omega, sym (append-nil known.args.out.old))
+    ]
+
+pub impl-Encoding-base64_values-symbols-init {𝓁} : impl-Encoding-base64_values-symbols-init-goal {𝓁}
+impl-Encoding-base64_values-symbols-init known =
+    ( omega
+    , elim known.if-u.branch [
+        | inl w ↦ rw (w.alphabet-is, w.if-u.is) (alphabet-is {𝓁} true)
+        | inr w ↦ rw (w.alphabet-is, w.if-u.is) (alphabet-is {𝓁} false)
+      ]
+    , λ w small. absurd omega )
+
+pub impl-Encoding-base64_values-symbols-preserved {𝓁} : impl-Encoding-base64_values-symbols-preserved-goal {𝓁}
+impl-Encoding-base64_values-symbols-preserved known =
+    let inv = known.symbols.invariant in
+    let v = known.symbols.v in
+    let V = known.args.self.now.values in
+    let u = known.u.result in
+    ( omega (known.v.is, known.symbols-test.is), inv.1
+    , λ w small.
+        let fits : (w < v) ⊎ (w ≡ v) = omega (known.v.is, small) in
+        elim fits [
+          | inl below ↦ inv.2 w below
+          | inr same ↦
+            let char : known.element-alphabet.value ≡ rfc_symbol u v =
+              got-any {l = known.if-u.alphabet.now} 0 known.element-alphabet.is ∙ ap (λ a. get_or a v 0) inv.1
+              ∙ alphabet-at u v (omega only known.symbols-test.is) in
+            let read : known.element-self-values-2.value ≡ get_or V known.element-alphabet.value 128 =
+              got-any {l = V} 128 known.element-self-values-2.is in
+              ap (λ x. get_or V (rfc_symbol u x) 128) same ∙ ap (λ c. get_or V c 128) (sym char) ∙ sym read
+              ∙ known.if-values-v.is ∙ sym same
+        ]
+    )
+
+pub impl-Encoding-read_vectors-vectors-preserved {𝓁} : impl-Encoding-read_vectors-vectors-preserved-goal {𝓁}
+impl-Encoding-read_vectors-vectors-preserved known =
+    let inv = known.vectors.invariant in
+    let u = known.in-Some.field-0 in
+    let t = known.args.t.now in
+    let k = known.vectors.k in
+    let S = known.args.self.now in
+    let f = known.in-Some-decode.field-0 in
+    let G = take 24 f in
+    let got = known.decode-group.ensures.decodes f known.in-Some-decode.is in
+    let size : length G ≡ 24 = length-take_of_le 24 f (omega only known.ranges-value-field-0.group-length) in
+    let same : rfc_encode u true G ≡ take 32 (drop (4 * k) t) = got.1 true ∙ ap (take 32) known.split_at.ensures.rest in
+    let steps = read-steps u S.ctb S.values t k known.vectors.out G inv.1 size got.0 same inv.2 8 omega in
+    let whole : take 24 G ≡ G = take_of_length-le G {i = 24} (omega only size) in
+    let front : known.split_at-in-Some.result.0.now ≡ G =
+      known.split_at-in-Some.ensures.front ∙ ap (take 24) known.as_array.ensures.value in
+    ( omega (known.k.is, known.vectors-test.is, known.len.ensures.value), inv.1
+    , ap (pad_blocks 6 true S.ctb S.values t) known.k.is ∙ steps
+      ∙ ap (λ l. Ok (known.vectors.out ++ l)) (whole ∙ sym front)
+      ∙ ap (λ l. Ok l) (sym known.extend_from_bytes.ensures.value) )
+
+pub impl-Encoding-part_vectors-vectors-init {𝓁} : impl-Encoding-part_vectors-vectors-init-goal {𝓁}
+impl-Encoding-part_vectors-vectors-init known =
+    ( omega, known.requires.2, known.base64_values.ensures.value known.in-Some.field-0 known.in-Some.is
+    , sym (append-nil known.args.out.old) )
+
+pub impl-Encoding-part_vectors-vectors-preserved {𝓁} : impl-Encoding-part_vectors-vectors-preserved-goal {𝓁}
+impl-Encoding-part_vectors-vectors-preserved known =
+    let inv = known.vectors.invariant in
+    let u = known.in-Some.field-0 in
+    let t = known.args.t.now in
+    let s = known.args.s in
+    let n = known.args.n in
+    let k = known.vectors.k in
+    let V = known.args.self.now.values in
+    let f = known.in-Some-decode.field-0 in
+    let G = take 24 f in
+    let got = known.decode-group.ensures.decodes f known.in-Some-decode.is in
+    let size : length G ≡ 24 = length-take_of_le 24 f (omega only known.ranges-value-field-0.group-length) in
+    let same : rfc_encode u true G ≡ take 32 (drop (s + 4 * k) t) = got.1 true ∙ ap (take 32) known.split_at.ensures.rest in
+    let steps = part-steps u V t s n k G inv.2 size got.0 same known.vectors-test.is 8 omega in
+    let whole : take 24 G ≡ G = take_of_length-le G {i = 24} (omega only size) in
+    let front : known.split_at-in-Some.result.0.now ≡ G =
+      known.split_at-in-Some.ensures.front ∙ ap (take 24) known.as_array.ensures.value in
+    ( omega (known.k.is, known.vectors-test.is), inv.1, inv.2
+    , known.extend_from_bytes.ensures.value ∙ ap (λ o. o ++ known.split_at-in-Some.result.0.now) inv.3
+      ∙ ap (λ r. (known.args.out.old ++ bytes 6 true V t s n k) ++ r) front
+      ∙ append_assoc known.args.out.old (bytes 6 true V t s n k) G
+      ∙ ap (λ r. known.args.out.old ++ (bytes 6 true V t s n k ++ r)) (sym whole)
+      ∙ ap (λ r. known.args.out.old ++ r) (sym steps)
+      ∙ ap (λ m. known.args.out.old ++ bytes 6 true V t s n m) (sym known.k.is) )
+
+pub impl-Encoding-part_vectors-returns {𝓁} : impl-Encoding-part_vectors-returns-goal {𝓁}
+impl-Encoding-part_vectors-returns known =
+    elim known.after-match-base64_values.branch [
+      | inl w ↦ rw (known.end-out, w.out-is, w.k-is) (omega only w.vectors.invariant.0, w.vectors.invariant.3)
+      | inr w ↦ rw (known.end-out, w.out-is, w.k-is) (omega, sym (append-nil known.args.out.old))
+    ]
+
+pub impl-Encoding-part_vectors-returns-then-n-lt32 {𝓁} : impl-Encoding-part_vectors-returns-then-n-lt32-goal {𝓁}
+impl-Encoding-part_vectors-returns-then-n-lt32 known = (omega, rw known.end-out (sym (append-nil known.args.out.old)))
+
+pub impl-Encoding-good_vectors-groups-preserved {𝓁} : impl-Encoding-good_vectors-groups-preserved-goal {𝓁}
+impl-Encoding-good_vectors-groups-preserved known =
+    let inv = known.groups.invariant in
+    let u = known.in-Some.field-0 in
+    let t = known.args.t.now in
+    let s = known.args.s in
+    let j = known.groups.j in
+    let S = known.args.self.now in
+    let f = known.in-Some-decode.field-0 in
+    let G = take 24 f in
+    let got = known.decode-_group.ensures.decodes f known.in-Some-decode.is in
+    let size : length G ≡ 24 = length-take_of_le 24 f (omega only known.ranges-_group._group-length) in
+    let same : rfc_encode u true G ≡ take 32 (drop (s + j) t) = got.1 true ∙ ap (take 32) known.split_at.ensures.rest in
+    let each : (i : ℕ) → i < 32 → value S.values (get_or t (s + j + i) 0) < 2 ^ S.bit =
+      λ i below. rw inv.2 (b64-small u S.values inv.3 t (s + j) G size got.0 same i below) in
+    ( omega (known.j.is, known.groups-test.is), inv.1, inv.2, inv.3
+    , ap (first_bad S.bit S.values t s) known.j.is ∙ good-steps S.bit S.values t s j inv.4 32 each )

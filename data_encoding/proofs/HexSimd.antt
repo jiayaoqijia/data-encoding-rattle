@@ -1,0 +1,169 @@
+-- Copyright 2026 The data-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the functions of `hex.rt` do to each lane.
+
+from RattleGenerated.Prelude use ThisTarget
+mod HexSimd {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, bit_and, bit_or, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+use Rattle.data_encoding.crate.needs {𝓁} as needs
+from Rattle.data_encoding.crate.contracts use hex-HIGH-value, hex-LOW-value, hex-LOWER_DIGITS-value, hex-UPPER_DIGITS-value
+from Rattle.data_encoding.crate.proofs.B64Lanes use all_same, every, every_is, everywhere, lane_of, lane_with, looked_up
+from Rattle.data_encoding.specs use hex_symbol
+from Rattle.core.specs.Numbers.Simd use all
+from native.Bits use bit_and-two-pow-sub-one, bit_and-zero, bit_or-zero, zero-bit_or
+from native.Bool use eqb
+from native.List use drop, get_or, get_or-append, get_or-take, length, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some_inj
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+the : (T : Type 0) → T → T
+the T t = t
+
+abbrev pub double_order : List ℕ
+double_order = [ 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 15 ]
+
+pub doubled-at : (at : ℕ → ℕ) (j : ℕ) → j < 16 →
+    (get_or (map at double_order) (2 * j) 0 ≡ at j) × (get_or (map at double_order) (2 * j + 1) 0 ≡ at j)
+doubled-at at zero _ = (refl, refl)
+doubled-at at (suc zero) _ = (refl, refl)
+doubled-at at (suc (suc zero)) _ = (refl, refl)
+doubled-at at (suc (suc (suc zero))) _ = (refl, refl)
+doubled-at at (suc (suc (suc (suc zero)))) _ = (refl, refl)
+doubled-at at (suc (suc (suc (suc (suc zero))))) _ = (refl, refl)
+doubled-at at (suc (suc (suc (suc (suc (suc zero)))))) _ = (refl, refl)
+doubled-at at (suc (suc (suc (suc (suc (suc (suc zero))))))) _ = (refl, refl)
+doubled-at at (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) _ = (refl, refl)
+doubled-at at (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) _ = (refl, refl)
+doubled-at at (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))) _ = (refl, refl)
+doubled-at at (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))) _ = (refl, refl)
+doubled-at at (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))) _ = (refl, refl)
+doubled-at at (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))) _ = (refl, refl)
+doubled-at at (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))) _ = (refl, refl)
+doubled-at at (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))) _ = (refl, refl)
+doubled-at at (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc j)))))))))))))))) below = absurd omega
+
+masks-at : (j : ℕ) → j < 16 →
+    (get_or (hex-HIGH-value {𝓁}) (2 * j) 0 ≡ 15) × (get_or (hex-HIGH-value {𝓁}) (2 * j + 1) 0 ≡ 0)
+      × (get_or (hex-LOW-value {𝓁}) (2 * j) 0 ≡ 0) × (get_or (hex-LOW-value {𝓁}) (2 * j + 1) 0 ≡ 15)
+masks-at zero _ = (refl, refl, refl, refl)
+masks-at (suc zero) _ = (refl, refl, refl, refl)
+masks-at (suc (suc zero)) _ = (refl, refl, refl, refl)
+masks-at (suc (suc (suc zero))) _ = (refl, refl, refl, refl)
+masks-at (suc (suc (suc (suc zero)))) _ = (refl, refl, refl, refl)
+masks-at (suc (suc (suc (suc (suc zero))))) _ = (refl, refl, refl, refl)
+masks-at (suc (suc (suc (suc (suc (suc zero)))))) _ = (refl, refl, refl, refl)
+masks-at (suc (suc (suc (suc (suc (suc (suc zero))))))) _ = (refl, refl, refl, refl)
+masks-at (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) _ = (refl, refl, refl, refl)
+masks-at (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) _ = (refl, refl, refl, refl)
+masks-at (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))) _ = (refl, refl, refl, refl)
+masks-at (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))) _ = (refl, refl, refl, refl)
+masks-at (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))) _ = (refl, refl, refl, refl)
+masks-at (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))) _ = (refl, refl, refl, refl)
+masks-at (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))) _ = (refl, refl, refl, refl)
+masks-at (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))) _ = (refl, refl, refl, refl)
+masks-at (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc j)))))))))))))))) below = absurd omega
+
+abbrev pub hex_table : Bool → List ℕ
+hex_table u = cond u (hex-UPPER_DIGITS-value {𝓁}) (hex-LOWER_DIGITS-value {𝓁})
+
+checks : (u : Bool) (b : ℕ) → b < 2 →
+    every 16 (λ n. eqb (get_or (take 16 (drop (16 * b) (hex_table u))) n 0) (hex_symbol u n)) ≡ true
+checks true zero _ = refl
+checks true (suc zero) _ = refl
+checks false zero _ = refl
+checks false (suc zero) _ = refl
+checks u (suc (suc b)) below = absurd omega
+
+pub table-at : (u : Bool) (i n : ℕ) → i < 32 → n < 16 →
+    get_or (take 16 (drop (16 * (i / 16)) (hex_table u))) n 0 ≡ hex_symbol u n
+table-at u i n below small =
+    let fine = every_is 16 (λ m. eqb (get_or (take 16 (drop (16 * (i / 16)) (hex_table u))) m 0) (hex_symbol u m)) n
+      (checks u (i / 16) (omega only below)) small in
+      grind only (fine)
+
+table-is : (known : needs.hex-digits-at-returns) → known.from_array-table.result ≡ hex_table known.args.upper
+table-is known =
+    known.from_array-table.ensures.value
+    ∙ elim known.if-upper.branch [
+        | inl way ↦ rw (way.if-upper.is, way.value-is) refl
+        | inr way ↦ rw (way.if-upper.is, way.value-is) refl
+      ]
+
+pub hex-digits-returns : needs.hex-digits-returns-goal
+hex-digits-returns known j small =
+    let B : List ℕ = known.args.bytes in
+    let b : ℕ = get_or B j 0 in
+    let hb : b < 256 = everywhere B 16 256 known.ranges.bytes-length omega known.ranges.bytes-lanes j in
+    let u : Bool = known.args.upper in
+    let T : List ℕ = known.from_array-table.result in
+    let D : List ℕ = known.doubled.result in
+    let H : List ℕ = known.from_array.result in
+    let L : List ℕ = known.from_array-2.result in
+    let N : List ℕ = known.bitor-nibbles.result in
+    let nib : (i : ℕ) → i < 32 →
+        get_or N i 0 ≡ bit_or (bit_and (get_or D i 0 / 2 ^ (4 % 8)) (get_or H i 0)) (bit_and (get_or D i 0) (get_or L i 0)) =
+      λ i below.
+        lane_of {f = bit_or} i known.bitand-high.range-length known.bitand.range-length below
+          known.bitor-nibbles.ensures.value
+        ∙ ap (λ x. bit_or x (get_or known.bitand.result i 0))
+            (lane_of {f = bit_and} i known.shr.range-length known.from_array.range-length below
+              known.bitand-high.ensures.value
+            ∙ ap (λ x. bit_and x (get_or H i 0))
+                (lane_with {f = λ x y. x / 2 ^ (y % 8)} 4 i known.doubled.range-length below known.splat.ensures.value
+                  known.shr.ensures.value))
+        ∙ ap (λ x. bit_or (bit_and (get_or D i 0 / 2 ^ (4 % 8)) (get_or H i 0)) x)
+            (lane_of {f = bit_and} i known.doubled.range-length known.from_array-2.range-length below
+              known.bitand.ensures.value) in
+    let lane : (i : ℕ) → i < 32 →
+        get_or known.swizzle_dyn_within.result i 0 ≡ get_or (take 16 (drop (16 * (i / 16)) (hex_table u))) (get_or N i 0) 0 =
+      λ i below.
+        looked_up T N known.swizzle_dyn_within.result i known.bitor-nibbles.range-length below
+          known.swizzle_dyn_within.ensures.value
+        ∙ ap (λ l. get_or (take 16 (drop (16 * (i / 16)) l)) (get_or N i 0) 0) (table-is known) in
+    let d = doubled-at (λ k. get_or (B ++ B) k 0) j small in
+    let first : get_or (B ++ B) j 0 ≡ b = get_or-append B B 0 j (omega only (known.ranges.bytes-length, small)) in
+    let dv0 : get_or D (2 * j) 0 ≡ b = ap (λ l. get_or l (2 * j) 0) known.doubled.is ∙ d.0 ∙ first in
+    let dv1 : get_or D (2 * j + 1) 0 ≡ b = ap (λ l. get_or l (2 * j + 1) 0) known.doubled.is ∙ d.1 ∙ first in
+    let m = masks-at j small in
+    let H-is : H ≡ hex-HIGH-value {𝓁} = known.from_array.ensures.value in
+    let L-is : L ≡ hex-LOW-value {𝓁} = known.from_array-2.ensures.value in
+    let h0 : get_or H (2 * j) 0 ≡ 15 = ap (λ l. get_or l (2 * j) 0) H-is ∙ m.0 in
+    let h1 : get_or H (2 * j + 1) 0 ≡ 0 = ap (λ l. get_or l (2 * j + 1) 0) H-is ∙ m.1 in
+    let l0 : get_or L (2 * j) 0 ≡ 0 = ap (λ l. get_or l (2 * j) 0) L-is ∙ m.2 in
+    let l1 : get_or L (2 * j + 1) 0 ≡ 15 = ap (λ l. get_or l (2 * j + 1) 0) L-is ∙ m.3 in
+    let n0 : get_or N (2 * j) 0 ≡ b / 16 =
+      nib (2 * j) (omega only small)
+      ∙ rw (dv0, h0, l0, bit_and-zero b, bit_or-zero (bit_and (b / 2 ^ (4 % 8)) 15))
+          (bit_and-two-pow-sub-one 4 (b / 2 ^ (4 % 8)) ∙ the (b / 2 ^ (4 % 8) % 2 ^ 4 ≡ b / 16) (omega only (hb))) in
+    let n1 : get_or N (2 * j + 1) 0 ≡ b % 16 =
+      nib (2 * j + 1) (omega only small)
+      ∙ rw (dv1, h1, l1, bit_and-zero (b / 2 ^ (4 % 8)), zero-bit_or (bit_and b 15))
+          (bit_and-two-pow-sub-one 4 b) in
+      ( lane (2 * j) (omega only small)
+        ∙ ap (λ n. get_or (take 16 (drop (16 * (2 * j / 16)) (hex_table u))) n 0) n0
+        ∙ table-at u (2 * j) (b / 16) (omega only small) (omega only (hb))
+      , lane (2 * j + 1) (omega only small)
+        ∙ ap (λ n. get_or (take 16 (drop (16 * ((2 * j + 1) / 16)) (hex_table u))) n 0) n1
+        ∙ table-at u (2 * j + 1) (b % 16) (omega only small) omega )
+
+pub hex-decode-returns : needs.hex-decode-returns-goal
+hex-decode-returns known bytes is j small =
+    elim known.if-all.branch [
+      | inl way ↦
+        let same : known.digits.result ≡ known.from_slice-text.result =
+          all_same known.digits.result known.from_slice-text.result
+            (known.digits.range-length ∙ sym known.from_slice-text.range-length)
+            (ap all (sym known.simd_eq.ensures.value) ∙ sym known.all.ensures.value ∙ way.if-all.is) in
+        let group : bytes ≡ known.bitor-bytes.result = some_inj.0 (sym is ∙ way.value-is) in
+        let d = known.digits.ensures.value j small in
+        let tx : (i : ℕ) → i < 32 → get_or known.args.text.now i 0 ≡ get_or known.digits.result i 0 =
+          λ i below. sym (get_or-take 32 known.args.text.now i 0 below)
+            ∙ ap (λ l. get_or l i 0) (sym known.from_slice-text.ensures.value ∙ sym same) in
+          rw group (tx (2 * j) (omega only small) ∙ d.0, tx (2 * j + 1) (omega only small) ∙ d.1)
+      | inr way ↦ absurd (cc only (is, way.value-is))
+    ]

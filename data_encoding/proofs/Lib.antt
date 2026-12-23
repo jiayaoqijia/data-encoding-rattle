@@ -7,6 +7,16 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Steps
 pub mod Wide
+pub mod B64Groups
+pub mod B64Lanes
+pub mod B64Steps
+pub mod B64Tables
+pub mod B64Wide
+pub mod B64Simd
+pub mod B64Vectors
+pub mod B64Reading
+pub mod HexSimd
+pub mod HexVectors
 
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_powers
 from native.List use elements, lengths
@@ -50,6 +60,31 @@ from RattleGenerated.Prelude use List, ℕ, length, ◌<◌, ◌≡◌, ◌≤�
 from native.List use get_or
 from std.Path use ap, refl, sym, subst, ◌∙◌
 
+from Rattle.data_encoding.crate.needs use
+    wide-split-returns-clause-splits-goal, wide-split-returns-clause-small-goal, wide-join-returns-clause-joins-goal,
+    wide-join-returns-clause-bytes-goal, wide-symbols-returns-goal, wide-values-returns-clause-small-goal,
+    wide-values-returns-clause-finds-goal, wide-decode-returns-clause-decodes-goal,
+    wide-decode-returns-clause-refuses-goal
+from Rattle.data_encoding.crate.proofs.B64Simd use
+    wide-decode-decodes, wide-decode-refuses, wide-join-bytes, wide-join-joins, wide-split-small,
+    wide-split-splits, wide-symbols-are, wide-values-finds, wide-values-small
+
+pub from Rattle.data_encoding.crate.proofs.HexSimd use hex-digits-returns, hex-decode-returns
+pub from Rattle.data_encoding.crate.proofs.HexVectors use
+    impl-Encoding-write_hex-vectors-init, impl-Encoding-write_hex-vectors-preserved, impl-Encoding-write_hex-returns,
+    impl-Encoding-part_hex-vectors-init, impl-Encoding-part_hex-vectors-preserved, impl-Encoding-part_hex-returns,
+    impl-Encoding-write_hex-returns-then-len-lt16, impl-Encoding-part_hex-returns-then-n-lt32,
+    impl-Encoding-write_vectors-returns-then-len-lt32
+pub from Rattle.data_encoding.crate.proofs.B64Vectors use
+    impl-Encoding-part_vectors-vectors-init, impl-Encoding-part_vectors-vectors-preserved,
+    impl-Encoding-part_vectors-returns, impl-Encoding-part_vectors-returns-then-n-lt32,
+    impl-Encoding-good_vectors-groups-preserved
+pub from Rattle.data_encoding.crate.proofs.HexVectors use impl-Encoding-good_vectors-pairs-preserved
+pub from Rattle.data_encoding.crate.proofs.B64Vectors use
+    impl-Encoding-base64_alphabet-symbols-init, impl-Encoding-base64_alphabet-symbols-preserved,
+    impl-Encoding-write_vectors-vectors-init, impl-Encoding-write_vectors-vectors-preserved,
+    impl-Encoding-write_vectors-returns, impl-Encoding-base64_values-symbols-init,
+    impl-Encoding-base64_values-symbols-preserved, impl-Encoding-read_vectors-vectors-preserved
 pub from Rattle.data_encoding.crate.proofs.Wide use
     impl-Encoding-write6-whole-init, impl-Encoding-write6-whole-preserved, impl-Encoding-read6-whole-preserved,
     impl-Encoding-write4-whole-preserved, impl-Encoding-part6-whole-preserved, impl-Encoding-part4-whole-preserved,
@@ -258,7 +293,7 @@ impl-Encoding-write-returns known =
 pub impl-Encoding-encode-from_utf8_unchecked-requires {𝓁} : impl-Encoding-encode-from_utf8_unchecked-requires-goal {𝓁}
 impl-Encoding-encode-from_utf8_unchecked-requires known =
     let S = known.args.self.now in
-    rw (known.write.ensures.value, known.new-out.ensures.value)
+    rw (known.write.ensures.value, known.with_capacity-out.ensures.value)
       (below-utf8 _ (encode-below S.symbols S.bit S.msb S.pad known.args.input.now
         known.ranges.self-invariant.ascii known.ranges.self-invariant.ascii_pad))
 
@@ -539,3 +574,32 @@ impl-Encoding-decode-returns-in-Err-2 known =
     let lt : suc k ≤ length input / dec S.bit = grind (known.blocks-test.is, inv.2, inv.3) in
     decode-pad S.bit S.msb S.ctb S.pad S.values input known.in-Ok.field-0 dl ps
       ∙ pad-stays S.bit S.msb S.ctb S.values input (suc k) (length input / dec S.bit) _ nxt lt
+
+-- ---- The vector code of base64-rattle
+
+pub wide-split-returns-clause-splits {𝓁} : wide-split-returns-clause-splits-goal {𝓁}
+wide-split-returns-clause-splits = wide-split-splits {𝓁}
+
+pub wide-split-returns-clause-small {𝓁} : wide-split-returns-clause-small-goal {𝓁}
+wide-split-returns-clause-small = wide-split-small {𝓁}
+
+pub wide-join-returns-clause-joins {𝓁} : wide-join-returns-clause-joins-goal {𝓁}
+wide-join-returns-clause-joins = wide-join-joins {𝓁}
+
+pub wide-join-returns-clause-bytes {𝓁} : wide-join-returns-clause-bytes-goal {𝓁}
+wide-join-returns-clause-bytes = wide-join-bytes {𝓁}
+
+pub wide-symbols-returns {𝓁} : wide-symbols-returns-goal {𝓁}
+wide-symbols-returns = wide-symbols-are {𝓁}
+
+pub wide-values-returns-clause-small {𝓁} : wide-values-returns-clause-small-goal {𝓁}
+wide-values-returns-clause-small = wide-values-small {𝓁}
+
+pub wide-values-returns-clause-finds {𝓁} : wide-values-returns-clause-finds-goal {𝓁}
+wide-values-returns-clause-finds = wide-values-finds {𝓁}
+
+pub wide-decode-returns-clause-decodes {𝓁} : wide-decode-returns-clause-decodes-goal {𝓁}
+wide-decode-returns-clause-decodes = wide-decode-decodes {𝓁}
+
+pub wide-decode-returns-clause-refuses {𝓁} : wide-decode-returns-clause-refuses-goal {𝓁}
+wide-decode-returns-clause-refuses = wide-decode-refuses {𝓁}

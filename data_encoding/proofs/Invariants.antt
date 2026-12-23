@@ -11,13 +11,16 @@ from RattleGenerated.Prelude use
     ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
 from Rattle.data_encoding.crate.given use
     pow2-given, impl-Encoding-new-given, impl-Encoding-translate-given, impl-Encoding-is_canonical-given,
-    impl-Encoding-xblock-given, impl-Encoding-write-given, impl-Encoding-write6-given, impl-Encoding-first_bad-given,
+    impl-Encoding-xblock-given, impl-Encoding-write-given, impl-Encoding-write6-given, impl-Encoding-write_vectors-given, impl-Encoding-base64_alphabet-given, impl-Encoding-base64_values-given, impl-Encoding-hex_alphabet-given, impl-Encoding-good_vectors-given, impl-Encoding-part_vectors-given,
+    impl-Encoding-write_hex-given, impl-Encoding-hex_values-given, impl-Encoding-part_hex-given,
+    impl-Encoding-read_vectors-given, impl-Encoding-first_bad-given,
     impl-Encoding-yblock-given, impl-Encoding-part-given, impl-Encoding-pads-given, impl-Encoding-decode-given,
     impl-Encoding-read6-given, impl-Encoding-write4-given, impl-Encoding-part6-given, impl-Encoding-part4-given,
     impl-Encoding-write5-given, impl-Encoding-part5-given, impl-Encoding-read5-given
-from Rattle.data_encoding.specs use
+from Rattle.data_encoding.crate.contracts use hex-LOWER_DIGITS-value, hex-UPPER_DIGITS-value
+from Rattle.data_encoding.specs use hex_symbol,
     bytes, canonical_from, chars, enc, dec, first_bad, gen, horner, pad_blocks, pads, pick, shift, at, vat, table,
-    translated, xblock, nsym, nblocks, symbol, yblock, nbytes, ndblocks
+    translated, xblock, nsym, nblocks, symbol, yblock, nbytes, ndblocks, rfc_alphabet, rfc_symbol
 from native.List use get_or, replicate
 
 abbrev pub pow2 {𝓁} : pow2-given {𝓁, _}
@@ -201,4 +204,95 @@ impl-Encoding-decode = record {
     (now.k ≤ now.blocks) × (now.bit ≡ now.self.now.bit) × (now.d ≡ dec now.bit) × (now.blocks ≡ length now.input.now / now.d)
     × (pad_blocks now.bit now.self.now.msb now.self.now.ctb now.self.now.values now.input.now now.k ≡ Ok now.out);
   blocks-measure = λ now. now.blocks - now.k;
+}
+
+abbrev pub impl-Encoding-write_vectors {𝓁} : impl-Encoding-write_vectors-given {𝓁, _}
+impl-Encoding-write_vectors = record {
+  vectors = λ now.
+    (3 * now.k ≤ length now.input.now)
+    × ((v : ℕ) → v < 64 → get_or now.self.now.symbols v 0 ≡ rfc_symbol now.u v)
+    × (now.out.old ≡ now.args.out.old ++ chars now.self.now.symbols 6 true now.input.now now.k);
+  vectors-measure = λ now. length now.input - 3 * now.k;
+}
+
+abbrev pub impl-Encoding-base64_alphabet {𝓁} : impl-Encoding-base64_alphabet-given {𝓁, _}
+impl-Encoding-base64_alphabet = record {
+  symbols = λ now.
+    (now.v ≤ 64) × (now.alphabet.now ≡ rfc_alphabet now.u)
+    × ((w : ℕ) → w < now.v → get_or now.self.now.symbols w 0 ≡ rfc_symbol now.u w);
+  symbols-measure = λ now. 64 - now.v;
+}
+
+abbrev pub impl-Encoding-base64_values {𝓁} : impl-Encoding-base64_values-given {𝓁, _}
+impl-Encoding-base64_values = record {
+  symbols = λ now.
+    (now.v ≤ 64) × (now.alphabet.now ≡ rfc_alphabet now.u)
+    × ((w : ℕ) → w < now.v → get_or now.self.now.values (rfc_symbol now.u w) 128 ≡ w);
+  symbols-measure = λ now. 64 - now.v;
+}
+
+abbrev pub impl-Encoding-read_vectors {𝓁} : impl-Encoding-read_vectors-given {𝓁, _}
+impl-Encoding-read_vectors = record {
+  vectors = λ now.
+    (4 * now.k ≤ length now.t.now)
+    × ((v : ℕ) → v < 64 → get_or now.self.now.values (rfc_symbol now.u v) 128 ≡ v)
+    × (pad_blocks 6 true now.self.now.ctb now.self.now.values now.t.now now.k ≡ Ok now.out.old);
+  vectors-measure = λ now. length now.t - 4 * now.k;
+}
+
+abbrev pub impl-Encoding-hex_alphabet {𝓁} : impl-Encoding-hex_alphabet-given {𝓁, _}
+impl-Encoding-hex_alphabet = record {
+  digits = λ now.
+    (now.v ≤ 16) × (now.digits.now ≡ cond now.u (hex-UPPER_DIGITS-value {𝓁}) (hex-LOWER_DIGITS-value {𝓁}))
+    × ((w : ℕ) → w < now.v → get_or now.self.now.symbols w 0 ≡ hex_symbol now.u w);
+  digits-measure = λ now. 16 - now.v;
+}
+
+abbrev pub impl-Encoding-write_hex {𝓁} : impl-Encoding-write_hex-given {𝓁, _}
+impl-Encoding-write_hex = record {
+  vectors = λ now.
+    (now.k ≤ length now.input.now)
+    × ((v : ℕ) → v < 16 → get_or now.self.now.symbols v 0 ≡ hex_symbol now.u v)
+    × (now.out.old ≡ now.args.out.old ++ chars now.self.now.symbols 4 true now.input.now now.k);
+  vectors-measure = λ now. length now.input - now.k;
+}
+
+abbrev pub impl-Encoding-hex_values {𝓁} : impl-Encoding-hex_values-given {𝓁, _}
+impl-Encoding-hex_values = record {
+  digits = λ now.
+    (now.v ≤ 16) × (now.digits.now ≡ cond now.u (hex-UPPER_DIGITS-value {𝓁}) (hex-LOWER_DIGITS-value {𝓁}))
+    × ((w : ℕ) → w < now.v → get_or now.self.now.values (hex_symbol now.u w) 128 ≡ w);
+  digits-measure = λ now. 16 - now.v;
+}
+
+abbrev pub impl-Encoding-part_hex {𝓁} : impl-Encoding-part_hex-given {𝓁, _}
+impl-Encoding-part_hex = record {
+  vectors = λ now.
+    (2 * now.k ≤ now.n) × (now.s + now.n ≤ length now.t.now)
+    × ((v : ℕ) → v < 16 → get_or now.self.now.values (hex_symbol now.u v) 128 ≡ v)
+    × (now.out.old ≡ now.args.out.old ++ bytes 4 true now.self.now.values now.t.now now.s now.n now.k);
+  vectors-measure = λ now. now.n - 2 * now.k;
+}
+
+abbrev pub impl-Encoding-part_vectors {𝓁} : impl-Encoding-part_vectors-given {𝓁, _}
+impl-Encoding-part_vectors = record {
+  vectors = λ now.
+    (4 * now.k ≤ now.n) × (now.s + now.n ≤ length now.t.now)
+    × ((v : ℕ) → v < 64 → get_or now.self.now.values (rfc_symbol now.u v) 128 ≡ v)
+    × (now.out.old ≡ now.args.out.old ++ bytes 6 true now.self.now.values now.t.now now.s now.n now.k);
+  vectors-measure = λ now. now.n - 4 * now.k;
+}
+
+abbrev pub impl-Encoding-good_vectors {𝓁} : impl-Encoding-good_vectors-given {𝓁, _}
+impl-Encoding-good_vectors = record {
+  groups = λ now.
+    (now.j ≤ now.n) × (now.s + now.n ≤ length now.t.now) × (now.self.now.bit ≡ 6)
+    × ((v : ℕ) → v < 64 → get_or now.self.now.values (rfc_symbol now.u v) 128 ≡ v)
+    × (first_bad now.self.now.bit now.self.now.values now.t.now now.s now.j ≡ None);
+  groups-measure = λ now. now.n - now.j;
+  pairs = λ now.
+    (now.j ≤ now.n) × (now.s + now.n ≤ length now.t.now) × (now.self.now.bit ≡ 4)
+    × ((v : ℕ) → v < 16 → get_or now.self.now.values (hex_symbol now.u v) 128 ≡ v)
+    × (first_bad now.self.now.bit now.self.now.values now.t.now now.s now.j ≡ None);
+  pairs-measure = λ now. now.n - now.j;
 }
