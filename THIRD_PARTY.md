@@ -24,6 +24,20 @@ and [base16ct-rattle](https://github.com/jiayaoqijia/base16ct-rattle). The digit
 [base64-rattle](https://github.com/jiayaoqijia/base64-rattle) and
 [bs58-rattle](https://github.com/jiayaoqijia/bs58-rattle). They are under the same license and have the same authors.
 
+## The vector code of base64-rattle
+
+[base64-rattle](https://github.com/jiayaoqijia/base64-rattle), at commit `8fe38d3`, by the same authors and under the
+same license, gave the code that reads and writes base 64 in vectors of 32 bytes, with its proofs:
+
+| Here | There | Changes |
+|:--|:--|:--|
+| `data_encoding/src/wide.rt` | `base64/src/wide.rt` | The names of the definition, and the two alphabets as constants |
+| `data_encoding/specs/Rfc.antt` | `base64/specs/Lib.antt` | The module's name |
+| `data_encoding/proofs/B64Groups.antt`, `B64Lanes.antt`, `B64Steps.antt`, `B64Wide.antt`, `B64Simd.antt`, `B64Tables.antt` | `base64/proofs/Groups.antt`, `Lanes.antt`, `Steps.antt`, `Wide.antt`, `Simd.antt`, `Tables.antt` | The names of the modules; `B64Tables.antt` without the tables of single symbols |
+
+`data_encoding/src/hex.rt`, `proofs/HexSimd.antt`, `proofs/HexVectors.antt`, `proofs/B64Vectors.antt` and
+`proofs/B64Reading.antt` are new, and follow the same way of proving one lane at a time.
+
 ## The definition
 
 `data_encoding/specs/Lib.antt` follows [RFC 4648](https://www.rfc-editor.org/rfc/rfc4648) for the blocks and the

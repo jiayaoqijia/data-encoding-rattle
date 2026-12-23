@@ -1,0 +1,59 @@
+// Copyright 2026 The data-encoding-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Hexadecimal 16 bytes at a time, in vectors: 16 bytes to 32 digits, and back.
+
+use core::simd::prelude::*;
+
+ghost { from native.List use get_or };
+
+pub(crate) const LOWER_DIGITS: [u8; 32] = *b"0123456789abcdef0123456789abcdef";
+pub(crate) const UPPER_DIGITS: [u8; 32] = *b"0123456789ABCDEF0123456789ABCDEF";
+const HIGH: [u8; 32] = [15, 0, 15, 0, 15, 0, 15, 0, 15, 0, 15, 0, 15, 0, 15, 0, 15, 0, 15, 0, 15, 0, 15, 0, 15, 0, 15, 0, 15, 0, 15, 0];
+const LOW: [u8; 32] = [0, 15, 0, 15, 0, 15, 0, 15, 0, 15, 0, 15, 0, 15, 0, 15, 0, 15, 0, 15, 0, 15, 0, 15, 0, 15, 0, 15, 0, 15, 0, 15];
+
+/// The 32 digits of 16 bytes, the high one of each byte first.
+#[inline(always)]
+pub(crate) fn digits(upper: bool, bytes: u8x16) -> u8x32
+    ensures {
+        (j : ℕ) → j < 16 → (get_or result (2 * j) 0 ≡ specs.hex_symbol upper (get_or bytes j 0 / 16))
+          × (get_or result (2 * j + 1) 0 ≡ specs.hex_symbol upper (get_or bytes j 0 % 16))
+    }
+{
+    let doubled: u8x32 = bytes.swizzle([0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 15]);
+    let high = (doubled >> u8x32::splat(4)) & u8x32::from_array(HIGH);
+    let nibbles = high | (doubled & u8x32::from_array(LOW));
+    let table = u8x32::from_array(if upper { UPPER_DIGITS } else { LOWER_DIGITS });
+    table.swizzle_dyn_within::<16>(nibbles)
+}
+
+/// The 32 digits of the first 16 bytes.
+#[inline(always)]
+pub(crate) fn encode(upper: bool, bytes: &[u8]) -> u8x32
+    requires { 16 ≤ length bytes.now }
+    ensures {
+        (j : ℕ) → j < 16 → (get_or result (2 * j) 0 ≡ specs.hex_symbol upper (get_or bytes.now j 0 / 16))
+          × (get_or result (2 * j + 1) 0 ≡ specs.hex_symbol upper (get_or bytes.now j 0 % 16))
+    }
+{
+    digits(upper, u8x16::from_slice(bytes))
+}
+
+/// The 16 bytes of 32 digits of one case, if they are all digits of it.
+#[inline(always)]
+pub(crate) fn decode(upper: bool, text: &[u8]) -> Option<u8x16>
+    requires { 32 ≤ length text.now }
+    ensures {
+        (bytes : List ℕ) → result ≡ Some bytes → (j : ℕ) → j < 16
+          → (get_or text.now (2 * j) 0 ≡ specs.hex_symbol upper (get_or bytes j 0 / 16))
+            × (get_or text.now (2 * j + 1) 0 ≡ specs.hex_symbol upper (get_or bytes j 0 % 16))
+    }
+{
+    let text = u8x32::from_slice(text);
+    let is_letter = text.simd_gt(u8x32::splat(64));
+    let nibbles = is_letter.select(text + u8x32::splat(9), text) & u8x32::splat(15);
+    let high: u8x16 = nibbles.swizzle([0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30]);
+    let low: u8x16 = nibbles.swizzle([1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31]);
+    let bytes = (high << u8x16::splat(4)) | low;
+    if digits(upper, bytes).simd_eq(text).all() { Some(bytes) } else { None }
+}

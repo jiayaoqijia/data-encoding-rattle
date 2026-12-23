@@ -17,6 +17,10 @@ from Rattle.data_encoding.types use DecodeKind
 from native.List use get_or, replicate, set
 
 pub mod RoundTrip
+pub mod Rfc
+
+-- Base 64 as RFC 4648 writes it, which the vector code of `wide` follows: `Rfc.antt`, from base64-rattle.
+pub from Rfc use AreBytes, encode as rfc_encode, symbol as rfc_symbol
 
 -- ---- Blocks
 
@@ -225,3 +229,11 @@ canonical_from b syms vals (suc c) =
 
 abbrev pub canonical : ℕ → Bool → List ℕ → List ℕ → Bool
 canonical b ctb syms vals = ctb && canonical_from b syms vals 256
+
+-- The symbols of an alphabet of RFC 4648, in order: the standard one, or the URL one.
+abbrev pub rfc_alphabet : Bool → List ℕ
+rfc_alphabet u = gen (rfc_symbol u) 64
+
+-- The digit of hexadecimal for the value `v`, below 16, in upper or lower case.
+abbrev pub hex_symbol : Bool → ℕ → ℕ
+hex_symbol upper v = cond (ltb v 10) (48 + v) (cond upper 55 87 + v)

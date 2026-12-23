@@ -1,0 +1,296 @@
+-- Copyright 2026 The base64-rattle Authors
+-- Copyright 2026 The data-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Eight groups at a time: how 24 bytes become 32 values in words of 32 bits, and how they come back.
+
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.data_encoding.crate.proofs.B64Groups use
+    bytes-append, encode-append, first-of, fourth-of, second-of, third-of
+from Rattle.data_encoding.crate.proofs.B64Lanes use everywhere, in_block
+from Rattle.data_encoding.crate.proofs.B64Steps use low-6
+from Rattle.data_encoding.specs.Rfc use AreBytes, encode, symbol
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.core.specs.Numbers.Simd use HasBytes
+from native.Bits use
+    bit_and-eq-zero, bit_and-mul-two-pow, bit_or-eq-add, bit_or_comm, digit_laws, eq_of_test_bit-eq
+from native.List use
+    drop, get_or, get_or-append, length, length-append, length-take_of_le, take, take-append-drop
+from std.Bool use Bool
+from std.List use List, [], append_assoc, map, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Groups in rows
+
+-- The four values of a group.
+abbrev pub cut : (x y z : ℕ) → List ℕ
+cut x y z = [ x / 4, x % 4 * 16 + y / 16, y % 16 * 4 + z / 64, z % 64 ]
+
+-- If each row of four values is cut from its three bytes, the values' symbols are the bytes' text.
+pub by_rows : (u p : Bool) (n : ℕ) (bytes values : List ℕ) → 3 * n ≤ length bytes →
+    length values ≡ 4 * n →
+    ((i : ℕ) → i < n → take 4 (drop (4 * i) values)
+      ≡ cut (get_or bytes (3 * i) 0) (get_or bytes (3 * i + 1) 0) (get_or bytes (3 * i + 2) 0)) →
+    encode u p (take (3 * n) bytes) ≡ map (symbol u) values
+by_rows u p zero bytes [] long size each = refl
+by_rows u p zero bytes (_ ∷ _) long size each = absurd omega
+by_rows u p (suc n) [] values long size each = absurd omega
+by_rows u p (suc n) (x ∷ []) values long size each = absurd omega
+by_rows u p (suc n) (x ∷ y ∷ []) values long size each = absurd omega
+by_rows u p (suc n) (x ∷ y ∷ z ∷ bytes) [] long size each = absurd omega
+by_rows u p (suc n) (x ∷ y ∷ z ∷ bytes) (a ∷ []) long size each = absurd omega
+by_rows u p (suc n) (x ∷ y ∷ z ∷ bytes) (a ∷ b ∷ []) long size each = absurd omega
+by_rows u p (suc n) (x ∷ y ∷ z ∷ bytes) (a ∷ b ∷ c ∷ []) long size each = absurd omega
+by_rows u p (suc n) (x ∷ y ∷ z ∷ bytes) (a ∷ b ∷ c ∷ d ∷ values) long size each =
+    let three : 3 * suc n ≡ suc (suc (suc (3 * n))) = omega in
+    let first : [ a, b, c, d ] ≡ cut x y z = each 0 omega in
+    let later : (i : ℕ) → i < n → take 4 (drop (4 * i) values)
+        ≡ cut (get_or bytes (3 * i) 0) (get_or bytes (3 * i + 1) 0) (get_or bytes (3 * i + 2) 0) =
+      λ i below.
+        let next : 4 * suc i ≡ suc (suc (suc (suc (4 * i)))) = omega in
+        let e0 : 3 * suc i ≡ suc (suc (suc (3 * i))) = omega in
+        let e1 : 3 * suc i + 1 ≡ suc (suc (suc (3 * i + 1))) = omega in
+        let e2 : 3 * suc i + 2 ≡ suc (suc (suc (3 * i + 2))) = omega in
+        let all : List ℕ = x ∷ y ∷ z ∷ bytes in
+          sym (ap (λ k. take 4 (drop k (a ∷ b ∷ c ∷ d ∷ values))) next) ∙ each (suc i) omega
+          ∙ λ j. cut (get_or all (e0 j) 0) (get_or all (e1 j) 0) (get_or all (e2 j) 0) in
+    let rest : encode u p (take (3 * n) bytes) ≡ map (symbol u) values =
+      by_rows u p n bytes values omega omega later in
+      ap (λ k. encode u p (take k (x ∷ y ∷ z ∷ bytes))) three
+      ∙ ap (λ l. symbol u (x / 4) ∷ symbol u (x % 4 * 16 + y / 16) ∷ symbol u (y % 16 * 4 + z / 64)
+          ∷ symbol u (z % 64) ∷ l) rest
+      ∙ ap (λ l. map (symbol u) (l ++ values)) (sym first)
+
+-- ---- One word
+
+-- Six bits, where they are.
+pub masked : (k n : ℕ) → bit_and n (63 * 2 ^ k) ≡ n / 2 ^ k % 64 * 2 ^ k
+masked k n =
+    let lower : bit_and n (63 * 2 ^ k) ≡ bit_and (n / 2 ^ k * 2 ^ k) (63 * 2 ^ k) =
+      eq_of_test_bit-eq _ _ λ i. simp digit_laws grind in
+      lower ∙ sym (bit_and-mul-two-pow k (n / 2 ^ k) 63) ∙ ap (λ m. m * 2 ^ k) (low-6 (n / 2 ^ k))
+
+join : (k a b : ℕ) → a % 2 ^ k ≡ 0 → b < 2 ^ k → bit_or b a ≡ a + b
+join k a b whole small = bit_or_comm b a ∙ bit_or-eq-add a b (bit_and-eq-zero k a b whole small)
+
+-- The word that the code makes of a group's three bytes.
+abbrev pub split_word : ℕ → ℕ
+split_word w =
+    bit_or (bit_or (bit_or (bit_and (w / 2 ^ 18) 0x3f) (bit_and (w / 2 ^ 4) 0x3f00))
+        (bit_and (w * 2 ^ 10 % 2 ^ 32) 0x3f0000))
+      (bit_and (w * 2 ^ 24 % 2 ^ 32) 0x3f000000)
+
+pub splits_word : (w x y z top : ℕ) → little_endian 4 w ≡ [ z, y, x, top ] →
+    little_endian 4 (split_word w) ≡ cut x y z
+splits_word w x y z top is =
+    let ez : z ≡ w % 256 = cc only is in
+    let ey : y ≡ w / 256 % 256 = cc only is in
+    let ex : x ≡ w / 256 / 256 % 256 = cc only is in
+    let a : ℕ = w / 2 ^ 18 % 64 in
+    let b : ℕ = w / 2 ^ 12 % 64 in
+    let c : ℕ = w / 2 ^ 6 % 64 in
+    let d : ℕ = w % 64 in
+    let ia : bit_and (w / 2 ^ 18) 0x3f ≡ a = low-6 (w / 2 ^ 18) in
+    let ib : bit_and (w / 2 ^ 4) 0x3f00 ≡ b * 2 ^ 8 = masked 8 (w / 2 ^ 4) ∙ omega in
+    let ic : bit_and (w * 2 ^ 10 % 2 ^ 32) 0x3f0000 ≡ c * 2 ^ 16 =
+      masked 16 (w * 2 ^ 10 % 2 ^ 32) ∙ omega in
+    let id : bit_and (w * 2 ^ 24 % 2 ^ 32) 0x3f000000 ≡ d * 2 ^ 24 =
+      masked 24 (w * 2 ^ 24 % 2 ^ 32) ∙ omega in
+    let whole : split_word w ≡ d * 2 ^ 24 + (c * 2 ^ 16 + (b * 2 ^ 8 + a)) =
+      (λ j. bit_or (bit_or (bit_or (ia j) (ib j)) (ic j)) (id j))
+      ∙ ap (λ n. bit_or (bit_or n (c * 2 ^ 16)) (d * 2 ^ 24)) (join 8 (b * 2 ^ 8) a omega omega)
+      ∙ ap (λ n. bit_or n (d * 2 ^ 24)) (join 16 (c * 2 ^ 16) (b * 2 ^ 8 + a) omega omega)
+      ∙ join 24 (d * 2 ^ 24) (c * 2 ^ 16 + (b * 2 ^ 8 + a)) omega omega in
+    let o0 : split_word w % 256 ≡ x / 4 = ap (λ n. n % 256) whole ∙ omega only ex in
+    let o1 : split_word w / 256 % 256 ≡ x % 4 * 16 + y / 16 =
+      ap (λ n. n / 256 % 256) whole ∙ omega only (ex, ey) in
+    let o2 : split_word w / 256 / 256 % 256 ≡ y % 16 * 4 + z / 64 =
+      ap (λ n. n / 256 / 256 % 256) whole ∙ omega only (ey, ez) in
+    let o3 : split_word w / 256 / 256 / 256 % 256 ≡ z % 64 =
+      ap (λ n. n / 256 / 256 / 256 % 256) whole ∙ omega only ez in
+      λ j. [ o0 j, o1 j, o2 j, o3 j ]
+
+-- The word that the code makes of four values.
+abbrev pub join_word : ℕ → ℕ
+join_word w =
+    bit_or (bit_or (bit_or (bit_and w 0x3f * 2 ^ 18 % 2 ^ 32) (bit_and w 0x3f00 * 2 ^ 4 % 2 ^ 32))
+        (bit_and w 0x3f0000 / 2 ^ 10))
+      (w / 2 ^ 24)
+
+pub joins_word : (w a b c d : ℕ) → w < 2 ^ 32 → little_endian 4 w ≡ [ a, b, c, d ] → a < 64 → b < 64 →
+    c < 64 → d < 64 →
+    little_endian 4 (join_word w) ≡ [ c % 4 * 64 + d, b % 16 * 16 + c / 4, a * 4 + b / 16, 0 ]
+joins_word w a b c d small is ha hb hc hd =
+    let ea : a ≡ w % 256 = cc only is in
+    let eb : b ≡ w / 256 % 256 = cc only is in
+    let ec : c ≡ w / 256 / 256 % 256 = cc only is in
+    let ed : d ≡ w / 256 / 256 / 256 % 256 = cc only is in
+    let ia : bit_and w 0x3f * 2 ^ 18 % 2 ^ 32 ≡ a * 2 ^ 18 =
+      ap (λ n. n * 2 ^ 18 % 2 ^ 32) (low-6 w) ∙ omega only (ea, ha) in
+    let ib : bit_and w 0x3f00 * 2 ^ 4 % 2 ^ 32 ≡ b * 2 ^ 12 =
+      ap (λ n. n * 2 ^ 4 % 2 ^ 32) (masked 8 w) ∙ omega only (eb, hb) in
+    let ic : bit_and w 0x3f0000 / 2 ^ 10 ≡ c * 2 ^ 6 =
+      ap (λ n. n / 2 ^ 10) (masked 16 w) ∙ omega only (ec, hc) in
+    let id : w / 2 ^ 24 ≡ d = omega only (ed, small) in
+    let whole : join_word w ≡ a * 2 ^ 18 + b * 2 ^ 12 + c * 2 ^ 6 + d =
+      (λ j. bit_or (bit_or (bit_or (ia j) (ib j)) (ic j)) (id j))
+      ∙ ap (λ n. bit_or (bit_or n (c * 2 ^ 6)) d)
+          (bit_or-eq-add (a * 2 ^ 18) (b * 2 ^ 12) (bit_and-eq-zero 18 _ _ omega (omega only hb)))
+      ∙ ap (λ n. bit_or n d)
+          (bit_or-eq-add (a * 2 ^ 18 + b * 2 ^ 12) (c * 2 ^ 6)
+            (bit_and-eq-zero 12 _ _ omega (omega only hc)))
+      ∙ bit_or-eq-add (a * 2 ^ 18 + b * 2 ^ 12 + c * 2 ^ 6) d
+          (bit_and-eq-zero 6 _ _ omega (omega only hd)) in
+    let o0 : join_word w % 256 ≡ c % 4 * 64 + d = ap (λ n. n % 256) whole ∙ omega only (hc, hd) in
+    let o1 : join_word w / 256 % 256 ≡ b % 16 * 16 + c / 4 =
+      ap (λ n. n / 256 % 256) whole ∙ omega only (hb, hc, hd) in
+    let o2 : join_word w / 256 / 256 % 256 ≡ a * 4 + b / 16 =
+      ap (λ n. n / 256 / 256 % 256) whole ∙ omega only (ha, hb, hc, hd) in
+    let o3 : join_word w / 256 / 256 / 256 % 256 ≡ 0 =
+      ap (λ n. n / 256 / 256 / 256 % 256) whole ∙ omega only (ha, hb, hc, hd) in
+      λ j. [ o0 j, o1 j, o2 j, o3 j ]
+
+-- ---- The shuffles
+
+abbrev pub split_order : List ℕ
+split_order = [
+  2, 1, 0, 0, 5, 4, 3, 0, 8, 7, 6, 0, 11, 10, 9, 0, 14, 13, 12, 0, 17, 16, 15, 0, 20, 19, 18, 0, 23, 22, 21, 0
+]
+
+pub spread : (at : ℕ → ℕ) (i : ℕ) → i < 8 →
+    take 4 (drop (4 * i) (map at split_order)) ≡ [ at (3 * i + 2), at (3 * i + 1), at (3 * i), at 0 ]
+spread at zero _ = refl
+spread at (suc zero) _ = refl
+spread at (suc (suc zero)) _ = refl
+spread at (suc (suc (suc zero))) _ = refl
+spread at (suc (suc (suc (suc zero)))) _ = refl
+spread at (suc (suc (suc (suc (suc zero))))) _ = refl
+spread at (suc (suc (suc (suc (suc (suc zero)))))) _ = refl
+spread at (suc (suc (suc (suc (suc (suc (suc zero))))))) _ = refl
+spread at (suc (suc (suc (suc (suc (suc (suc (suc i)))))))) below = absurd omega
+
+abbrev pub join_order : List ℕ
+join_order = [
+  2, 1, 0, 6, 5, 4, 10, 9, 8, 14, 13, 12, 18, 17, 16, 22, 21, 20, 26, 25, 24, 30, 29, 28, 3, 3, 3, 3, 3, 3, 3, 3
+]
+
+pub gathered : (at : ℕ → ℕ) (i : ℕ) → i < 8 → let l = map at join_order in
+    (get_or l (3 * i) 0 ≡ at (4 * i + 2)) × (get_or l (3 * i + 1) 0 ≡ at (4 * i + 1))
+      × (get_or l (3 * i + 2) 0 ≡ at (4 * i + 0))
+gathered at zero _ = (refl, refl, refl)
+gathered at (suc zero) _ = (refl, refl, refl)
+gathered at (suc (suc zero)) _ = (refl, refl, refl)
+gathered at (suc (suc (suc zero))) _ = (refl, refl, refl)
+gathered at (suc (suc (suc (suc zero)))) _ = (refl, refl, refl)
+gathered at (suc (suc (suc (suc (suc zero))))) _ = (refl, refl, refl)
+gathered at (suc (suc (suc (suc (suc (suc zero)))))) _ = (refl, refl, refl)
+gathered at (suc (suc (suc (suc (suc (suc (suc zero))))))) _ = (refl, refl, refl)
+gathered at (suc (suc (suc (suc (suc (suc (suc (suc i)))))))) below = absurd omega
+
+-- ---- Whole vectors
+
+pub split_rows : (bytes words words2 values : List ℕ) → length bytes ≡ 32 →
+    HasBytes 4 8 words (map (λ k. get_or (bytes ++ bytes) k 0) split_order) →
+    ((i : ℕ) → i < 8 → get_or words2 i 0 ≡ split_word (get_or words i 0)) → HasBytes 4 8 words2 values →
+    (i : ℕ) → i < 8 →
+    take 4 (drop (4 * i) values)
+      ≡ cut (get_or bytes (3 * i) 0) (get_or bytes (3 * i + 1) 0) (get_or bytes (3 * i + 2) 0)
+split_rows bytes words words2 values size from each to i below =
+    let at : ℕ → ℕ = λ k. get_or (bytes ++ bytes) k 0 in
+    let own : (k : ℕ) → k < 32 → at k ≡ get_or bytes k 0 =
+      λ k less. get_or-append bytes bytes 0 k (omega only (size, less)) in
+      to i below ∙ ap (little_endian 4) (each i below)
+      ∙ splits_word (get_or words i 0) (at (3 * i)) (at (3 * i + 1)) (at (3 * i + 2)) (at 0)
+          (sym (from i below) ∙ spread at i below)
+      ∙ λ j. cut (own (3 * i) (omega only below) j) (own (3 * i + 1) (omega only below) j)
+          (own (3 * i + 2) (omega only below) j)
+
+cut-small : (x y z place : ℕ) → x < 256 → y < 256 → z < 256 → get_or (cut x y z) place 0 < 64
+cut-small x y z zero hx hy hz = omega only hx
+cut-small x y z (suc zero) hx hy hz = omega only (hx, hy)
+cut-small x y z (suc (suc zero)) hx hy hz = omega only (hy, hz)
+cut-small x y z (suc (suc (suc zero))) hx hy hz = omega only hz
+cut-small x y z (suc (suc (suc (suc _)))) hx hy hz = omega
+
+pub rows_small : (bytes values : List ℕ) → length values ≡ 32 → ((k : ℕ) → get_or bytes k 0 < 256) →
+    ((i : ℕ) → i < 8 → take 4 (drop (4 * i) values)
+      ≡ cut (get_or bytes (3 * i) 0) (get_or bytes (3 * i + 1) 0) (get_or bytes (3 * i + 2) 0)) →
+    (k : ℕ) → get_or values k 0 < 64
+rows_small bytes values size small each =
+    everywhere values 32 64 size omega λ k below.
+      let i : ℕ = k / 4 in
+      let place : k ≡ 4 * (k / 4) + k % 4 = omega in
+      let is : get_or values k 0
+          ≡ get_or (cut (get_or bytes (3 * i) 0) (get_or bytes (3 * i + 1) 0) (get_or bytes (3 * i + 2) 0))
+              (k % 4) 0 =
+        ap (λ n. get_or values n 0) place ∙ in_block 4 i (k % 4) values 0 omega
+        ∙ ap (λ l. get_or l (k % 4) 0) (each i (omega only below)) in
+        rw is (cut-small _ _ _ (k % 4) (small (3 * i)) (small (3 * i + 1)) (small (3 * i + 2)))
+
+pub join_rows : (values words words2 packed : List ℕ) → length packed ≡ 32 → HasBytes 4 8 words values →
+    ((k : ℕ) → get_or values k 0 < 64) → ((i : ℕ) → i < 8 → get_or words i 0 < 2 ^ 32) →
+    ((i : ℕ) → i < 8 → get_or words2 i 0 ≡ join_word (get_or words i 0)) → HasBytes 4 8 words2 packed →
+    (i : ℕ) → i < 8 → let bytes = map (λ k. get_or (packed ++ packed) k 0) join_order in
+    take 4 (drop (4 * i) values)
+      ≡ cut (get_or bytes (3 * i) 0) (get_or bytes (3 * i + 1) 0) (get_or bytes (3 * i + 2) 0)
+join_rows values words words2 packed size from small fit each to i below =
+    let bytes : List ℕ = map (λ k. get_or (packed ++ packed) k 0) join_order in
+    let a : ℕ = get_or values (4 * i + 0) 0 in
+    let b : ℕ = get_or values (4 * i + 1) 0 in
+    let c : ℕ = get_or values (4 * i + 2) 0 in
+    let d : ℕ = get_or values (4 * i + 3) 0 in
+    let w : ℕ = get_or words i 0 in
+    let row : take 4 (drop (4 * i) values) ≡ little_endian 4 w = from i below in
+    let part : (k : ℕ) → k < 4 → get_or values (4 * i + k) 0 ≡ get_or (little_endian 4 w) k 0 =
+      λ k less. in_block 4 i k values 0 less ∙ ap (λ l. get_or l k 0) row in
+    let is_row : little_endian 4 w ≡ [ a, b, c, d ] =
+      λ j. [ sym (part 0 omega) j, sym (part 1 omega) j, sym (part 2 omega) j, sym (part 3 omega) j ] in
+    let joined : take 4 (drop (4 * i) packed) ≡ [ c % 4 * 64 + d, b % 16 * 16 + c / 4, a * 4 + b / 16, 0 ] =
+      to i below ∙ ap (little_endian 4) (each i below)
+      ∙ joins_word w a b c d (fit i below) is_row (small (4 * i + 0)) (small (4 * i + 1))
+          (small (4 * i + 2)) (small (4 * i + 3)) in
+    let back : (k : ℕ) → k < 4 → get_or (packed ++ packed) (4 * i + k) 0
+        ≡ get_or [ c % 4 * 64 + d, b % 16 * 16 + c / 4, a * 4 + b / 16, 0 ] k 0 =
+      λ k less.
+        get_or-append packed packed 0 (4 * i + k) (omega only (size, less, below))
+        ∙ in_block 4 i k packed 0 less ∙ ap (λ l. get_or l k 0) joined in
+    let found = gathered (λ k. get_or (packed ++ packed) k 0) i below in
+    let x : get_or bytes (3 * i) 0 ≡ a * 4 + b / 16 = found.0 ∙ back 2 omega in
+    let y : get_or bytes (3 * i + 1) 0 ≡ b % 16 * 16 + c / 4 = found.1 ∙ back 1 omega in
+    let z : get_or bytes (3 * i + 2) 0 ≡ c % 4 * 64 + d = found.2 ∙ back 0 omega in
+      row ∙ is_row
+      ∙ sym ((λ j. cut (x j) (y j) (z j))
+        ∙ λ j. [
+            first-of a b c d (small (4 * i + 0)) (small (4 * i + 1)) j,
+            second-of a b c (small (4 * i + 1)) (small (4 * i + 2)) j,
+            third-of b c d (small (4 * i + 2)) (small (4 * i + 3)) j,
+            fourth-of c d (small (4 * i + 3)) j
+          ])
+
+-- ---- The loops
+
+pub encode-wide : (u p : Bool) (text text2 group rest rest2 : List ℕ) → 32 ≤ length rest →
+    text2 ≡ text ++ group → group ≡ encode u p (take 24 rest) → rest2 ≡ drop 24 rest →
+    text2 ++ encode u p rest2 ≡ text ++ encode u p rest
+encode-wide u p text text2 group rest rest2 long is_text is_group is_rest =
+    let size : length (take 24 rest) ≡ 3 * 8 = length-take_of_le 24 rest (omega only long) in
+      rw (is_text, is_group, is_rest)
+        (append_assoc text (encode u p (take 24 rest)) (encode u p (drop 24 rest))
+        ∙ ap (λ l. text ++ l)
+            (sym (encode-append u p 8 (take 24 rest) (drop 24 rest) size)
+            ∙ ap (encode u p) (take-append-drop 24 rest)))
+
+pub decode-wide : (u p : Bool) (done done2 group rest rest2 text : List ℕ) → AreBytes done →
+    length done % 3 ≡ 0 → encode u p done ++ rest ≡ text → 32 ≤ length rest → length group ≡ 24 →
+    AreBytes group → encode u p group ≡ take 32 rest → done2 ≡ done ++ group → rest2 ≡ drop 32 rest →
+    AreBytes done2 × (length done2 % 3 ≡ 0) × (encode u p done2 ++ rest2 ≡ text)
+decode-wide u p done done2 group rest rest2 text fine whole so_far long size bytes same is_done is_rest =
+    let count : length done ≡ 3 * (length done / 3) = omega only whole in
+    let sized : length done2 ≡ length done + 24 =
+      ap length is_done ∙ length-append done group ∙ ap (λ n. length done + n) size in
+      (rw is_done (bytes-append done group fine bytes), omega only (sized, whole),
+      rw (is_done, is_rest)
+        (ap (λ l. l ++ drop 32 rest)
+            (encode-append u p (length done / 3) done group count ∙ ap (λ l. encode u p done ++ l) same)
+        ∙ append_assoc (encode u p done) (take 32 rest) (drop 32 rest)
+        ∙ ap (λ l. encode u p done ++ l) (take-append-drop 32 rest) ∙ so_far))

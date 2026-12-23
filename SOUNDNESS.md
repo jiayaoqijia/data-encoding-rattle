@@ -7,7 +7,7 @@ has the details.
 
 > [!IMPORTANT]
 > **Only tested, not proved:** that the sixteen constants have the symbols of their RFCs, and that the port gives the
-> same results as the Rust crate (307,968 cases). The contracts speak of the definition, not of the crate.
+> same results as the Rust crate (351,168 cases). The contracts speak of the definition, not of the crate.
 > **Neither proved nor tested:** the messages of the errors (`Display`), and anything about time.
 
 ## What is proved
@@ -60,7 +60,7 @@ A program of yours that uses the library needs its own build, and gets its own p
 | Question | What there is instead |
 |:--|:--|
 | Are the constants those of RFC 4648, RFC 5155 and DNSCurve? | The tests compare each with the crate's. A wrong symbol in one would break no proof |
-| Does it behave as the Rust crate does? | 307,968 cases give the same results. The contracts say nothing of the crate |
+| Does it behave as the Rust crate does? | 351,168 cases give the same results. The contracts say nothing of the crate |
 | Is an error's message right? | Nothing. The messages follow the crate's, but have no contract and aren't compared |
 | Does the time depend on the data? | Yes: the code branches on each character and reads a table. Don't use it where that matters |
 | Is it fast? | [Benchmarks](README.md#benchmarks), and nothing is proved |
@@ -68,7 +68,8 @@ A program of yours that uses the library needs its own build, and gets its own p
 
 ## What the proofs rest on
 
-- **The definition of the text.** It is 133 lines, and the round trip is proved about it.
+- **The definition of the text.** It is 140 lines, and the round trip is proved about it. The vector code of base 64
+  is proved against RFC 4648's text, 24 lines more, and a lemma ties that to the definition.
 - **The contracts.** A proof shows that the code does what they say, not that they say what you want.
 - **AnTT**, which checks the proofs. It is new.
 - **Rattle's front end**, which turns the source into the form that the proofs are about. It isn't proved correct, and

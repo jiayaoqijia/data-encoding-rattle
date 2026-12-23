@@ -1,0 +1,324 @@
+-- Copyright 2026 The base64-rattle Authors
+-- Copyright 2026 The data-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the functions of `wide.rt` do to each lane.
+
+from RattleGenerated.Prelude use ThisTarget
+mod B64Simd {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, bit_or, min, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+use Rattle.data_encoding.crate.needs {𝓁} as needs
+from Rattle.data_encoding.crate.proofs.B64Lanes use
+    all_same, bytes_of, everywhere, lane_of, lane_with, looked_up, one_differs, twice_everywhere
+from Rattle.data_encoding.crate.proofs.B64Steps use low-6
+from Rattle.data_encoding.crate.proofs.B64Tables {𝓁} use back, back_is, class, step_is, steps, undone
+from Rattle.data_encoding.crate.proofs.B64Wide use
+    by_rows, cut, join_order, join_rows, join_word, rows_small, split_rows, split_word
+from Rattle.data_encoding.specs.Rfc use symbol
+from Rattle.core.specs.Lemmas.Numbers.Simd use get_or-select_lanes, get_or-zip_with
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Numbers.Simd use all, select_lanes
+from native.Bool use eqb
+from native.List use
+    drop, ext_get_or, get_elem?, get_elem?-eq-get_or, get_or, get_or-map_of_lt, get_or-replicate, get_or-take,
+    length, length-map, length-replicate, length-zip_with, replicate, take
+from std.Bool use Bool, cond, false
+from std.List use List, [], map, zip_with, ◌++◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use some, some_inj
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Cutting groups
+
+split-word : (known : needs.wide-split-at-returns-clause-splits) (i : ℕ) → i < 8 →
+    get_or known.bitor-3.result i 0 ≡ split_word (get_or known.from_le_bytes-groups.result i 0)
+split-word known i below =
+    let size = known.from_le_bytes-groups.range-length in
+    let w : ℕ = get_or known.from_le_bytes-groups.result i 0 in
+    let a : get_or known.bitand-a.result i 0 ≡ bit_and (w / 2 ^ 18) 0x3f =
+      lane_with {f = bit_and} 0x3f i known.shr.range-length below known.splat-2.ensures.value
+        known.bitand-a.ensures.value
+      ∙ ap (λ n. bit_and n 0x3f)
+          (lane_with {f = λ x y. x / 2 ^ (y % 32)} 18 i size below known.splat.ensures.value known.shr.ensures.value) in
+    let b : get_or known.bitand-b.result i 0 ≡ bit_and (w / 2 ^ 4) 0x3f00 =
+      lane_with {f = bit_and} 0x3f00 i known.shr-2.range-length below known.splat-4.ensures.value
+        known.bitand-b.ensures.value
+      ∙ ap (λ n. bit_and n 0x3f00)
+          (lane_with {f = λ x y. x / 2 ^ (y % 32)} 4 i size below known.splat-3.ensures.value
+            known.shr-2.ensures.value) in
+    let c : get_or known.bitand-c.result i 0 ≡ bit_and (w * 2 ^ 10 % 2 ^ 32) 0x3f0000 =
+      lane_with {f = bit_and} 0x3f0000 i known.shl.range-length below known.splat-6.ensures.value
+        known.bitand-c.ensures.value
+      ∙ ap (λ n. bit_and n 0x3f0000)
+          (lane_with {f = λ x y. x * 2 ^ (y % 32) % 2 ^ 32} 10 i size below known.splat-5.ensures.value
+            known.shl.ensures.value) in
+    let d : get_or known.bitand-d.result i 0 ≡ bit_and (w * 2 ^ 24 % 2 ^ 32) 0x3f000000 =
+      lane_with {f = bit_and} 0x3f000000 i known.shl-2.range-length below known.splat-8.ensures.value
+        known.bitand-d.ensures.value
+      ∙ ap (λ n. bit_and n 0x3f000000)
+          (lane_with {f = λ x y. x * 2 ^ (y % 32) % 2 ^ 32} 24 i size below known.splat-7.ensures.value
+            known.shl-2.ensures.value) in
+      lane_of {f = bit_or} i known.bitor-2.range-length known.bitand-d.range-length below known.bitor-3.ensures.value
+      ∙ (λ j. bit_or
+          (lane_of {f = bit_or} i known.bitor.range-length known.bitand-c.range-length below
+            known.bitor-2.ensures.value j) (d j))
+      ∙ (λ j. bit_or
+          (bit_or
+            (lane_of {f = bit_or} i known.bitand-a.range-length known.bitand-b.range-length below
+              known.bitor.ensures.value j) (c j))
+          (bit_and (w * 2 ^ 24 % 2 ^ 32) 0x3f000000))
+      ∙ (λ j. bit_or (bit_or (bit_or (a j) (b j)) (bit_and (w * 2 ^ 10 % 2 ^ 32) 0x3f0000))
+          (bit_and (w * 2 ^ 24 % 2 ^ 32) 0x3f000000))
+
+split-rows : (known : needs.wide-split-at-returns-clause-splits) (i : ℕ) → i < 8 →
+    let bytes = known.args.bytes in
+    take 4 (drop (4 * i) known.to_le_bytes.result)
+      ≡ cut (get_or bytes (3 * i) 0) (get_or bytes (3 * i + 1) 0) (get_or bytes (3 * i + 2) 0)
+split-rows known =
+    split_rows known.args.bytes known.from_le_bytes-groups.result known.bitor-3.result known.to_le_bytes.result
+      known.ranges.bytes-length known.from_le_bytes-groups.ensures.value (split-word known)
+      known.to_le_bytes.ensures.value
+
+pub wide-split-splits : needs.wide-split-returns-clause-splits-goal
+wide-split-splits known u p =
+    by_rows u p 8 known.args.bytes known.to_le_bytes.result (omega only known.ranges.bytes-length)
+      known.to_le_bytes.range-length (split-rows known)
+
+pub wide-split-small : needs.wide-split-returns-clause-small-goal
+wide-split-small known =
+    rows_small known.args.bytes known.to_le_bytes.result known.to_le_bytes.range-length
+      (everywhere known.args.bytes 32 256 known.ranges.bytes-length omega known.ranges.bytes-lanes)
+      (split-rows known)
+
+-- ---- Joining values
+
+join-word : (known : needs.wide-join-at-returns-clause-joins) (i : ℕ) → i < 8 →
+    get_or known.bitor-3.result i 0 ≡ join_word (get_or known.from_le_bytes-groups.result i 0)
+join-word known i below =
+    let size = known.from_le_bytes-groups.range-length in
+    let w : ℕ = get_or known.from_le_bytes-groups.result i 0 in
+    let a : get_or known.shl-a.result i 0 ≡ bit_and w 0x3f * 2 ^ 18 % 2 ^ 32 =
+      lane_with {f = λ x y. x * 2 ^ (y % 32) % 2 ^ 32} 18 i known.bitand.range-length below
+        known.splat-2.ensures.value known.shl-a.ensures.value
+      ∙ ap (λ n. n * 2 ^ 18 % 2 ^ 32)
+          (lane_with {f = bit_and} 0x3f i size below known.splat.ensures.value known.bitand.ensures.value) in
+    let b : get_or known.shl-b.result i 0 ≡ bit_and w 0x3f00 * 2 ^ 4 % 2 ^ 32 =
+      lane_with {f = λ x y. x * 2 ^ (y % 32) % 2 ^ 32} 4 i known.bitand-2.range-length below
+        known.splat-4.ensures.value known.shl-b.ensures.value
+      ∙ ap (λ n. n * 2 ^ 4 % 2 ^ 32)
+          (lane_with {f = bit_and} 0x3f00 i size below known.splat-3.ensures.value known.bitand-2.ensures.value) in
+    let c : get_or known.shr-c.result i 0 ≡ bit_and w 0x3f0000 / 2 ^ 10 =
+      lane_with {f = λ x y. x / 2 ^ (y % 32)} 10 i known.bitand-3.range-length below
+        known.splat-6.ensures.value known.shr-c.ensures.value
+      ∙ ap (λ n. n / 2 ^ 10)
+          (lane_with {f = bit_and} 0x3f0000 i size below known.splat-5.ensures.value
+            known.bitand-3.ensures.value) in
+    let d : get_or known.shr-d.result i 0 ≡ w / 2 ^ 24 =
+      lane_with {f = λ x y. x / 2 ^ (y % 32)} 24 i size below known.splat-7.ensures.value
+        known.shr-d.ensures.value in
+      lane_of {f = bit_or} i known.bitor-2.range-length known.shr-d.range-length below known.bitor-3.ensures.value
+      ∙ (λ j. bit_or
+          (lane_of {f = bit_or} i known.bitor.range-length known.shr-c.range-length below
+            known.bitor-2.ensures.value j) (d j))
+      ∙ (λ j. bit_or
+          (bit_or
+            (lane_of {f = bit_or} i known.shl-a.range-length known.shl-b.range-length below
+              known.bitor.ensures.value j) (c j))
+          (w / 2 ^ 24))
+      ∙ (λ j. bit_or (bit_or (bit_or (a j) (b j)) (bit_and w 0x3f0000 / 2 ^ 10)) (w / 2 ^ 24))
+
+abbrev joined : List ℕ → List ℕ
+joined packed = map (λ k. get_or (packed ++ packed) k 0) join_order
+
+pub wide-join-joins : needs.wide-join-returns-clause-joins-goal
+wide-join-joins known u p =
+    by_rows u p 8 (joined known.to_le_bytes.result) known.args.values omega known.ranges.values-length
+      (join_rows known.args.values known.from_le_bytes-groups.result known.bitor-3.result known.to_le_bytes.result
+        known.to_le_bytes.range-length known.from_le_bytes-groups.ensures.value known.requires
+        known.from_le_bytes-groups.range-lanes (join-word known) known.to_le_bytes.ensures.value)
+
+pub wide-join-bytes : needs.wide-join-returns-clause-bytes-goal
+wide-join-bytes known =
+    let packed : List ℕ = known.to_le_bytes.result in
+    let each : (k : ℕ) → get_or (packed ++ packed) k 0 < 256 =
+      twice_everywhere packed 256
+        (everywhere packed 32 256 known.to_le_bytes.range-length omega known.to_le_bytes.range-lanes) in
+      bytes_of 24 (joined packed)
+        (everywhere (joined packed) 32 256 refl omega λ i below.
+          rw (get_or-map_of_lt join_order 0 0 i (λ k. get_or (packed ++ packed) k 0) below)
+            (each (get_or join_order i 0)))
+
+-- ---- The symbols of values
+
+steps-are : (known : needs.wide-symbols-at-returns) →
+    known.from_array-steps.result ≡ steps known.args.is_url_safe
+steps-are known =
+    known.from_array-steps.ensures.value
+    ∙ elim known.if-is_url_safe.branch [
+        | inl way ↦ rw way.if-is_url_safe.is way.value-is
+        | inr way ↦ rw way.if-is_url_safe.is way.value-is
+      ]
+
+class-lane : (known : needs.wide-symbols-at-returns) (i : ℕ) → i < 32 →
+    get_or known.add-class.result i 0 ≡ class (get_or known.args.values i 0)
+class-lane known i below =
+    let size = known.ranges.values-length in
+      lane_of {f = λ x y. (x + y) % 2 ^ 8} i known.saturating_sub-2.range-length
+        known.simd_min-is_past_z.range-length below known.add-class.ensures.value
+      ∙ λ j.
+        (lane_with {f = λ x y. x - y} 51 i size below known.splat-3.ensures.value
+          known.saturating_sub-2.ensures.value j
+        + (lane_with {f = min} 1 i known.saturating_sub.range-length below known.splat-2.ensures.value
+            known.simd_min-is_past_z.ensures.value
+          ∙ ap (λ n. min n 1)
+              (lane_with {f = λ x y. x - y} 25 i size below known.splat.ensures.value
+                known.saturating_sub.ensures.value)) j) % 2 ^ 8
+
+pub wide-symbols-are : needs.wide-symbols-returns-goal
+wide-symbols-are known =
+    let u : Bool = known.args.is_url_safe in
+    let values : List ℕ = known.args.values in
+    let size = known.ranges.values-length in
+      ext_get_or 0 known.add.result (map (symbol u) values)
+        (known.add.range-length ∙ sym (length-map values (symbol u) ∙ size))
+        λ i inside.
+          let below : i < 32 = omega only (inside, known.add.range-length) in
+          let v : ℕ = get_or values i 0 in
+            lane_of {f = λ x y. (x + y) % 2 ^ 8} i size known.swizzle_dyn_within.range-length below
+              known.add.ensures.value
+            ∙ ap (λ n. (v + n) % 2 ^ 8)
+                (looked_up known.from_array-steps.result known.add-class.result known.swizzle_dyn_within.result i
+                  known.add-class.range-length below known.swizzle_dyn_within.ensures.value
+                ∙ λ j. get_or (take 16 (drop (16 * (i / 16)) (steps-are known j))) (class-lane known i below j) 0)
+            ∙ step_is u (i / 16) v (omega only below) (known.requires i)
+            ∙ sym (get_or-map_of_lt values 0 0 i (symbol u) (omega only (size, below)))
+
+-- ---- The values of symbols
+
+back-are : (known : needs.wide-values-at-returns-clause-finds) →
+    known.from_array-steps.result ≡ back known.args.is_url_safe
+back-are known =
+    known.from_array-steps.ensures.value
+    ∙ elim known.if-is_url_safe.branch [
+        | inl way ↦ rw way.if-is_url_safe.is way.value-is
+        | inr way ↦ rw way.if-is_url_safe.is way.value-is
+      ]
+
+last-is : (known : needs.wide-values-at-returns-clause-finds) →
+    known.if-is_url_safe-2.value ≡ cond known.args.is_url_safe 95 47
+last-is known =
+    elim known.if-is_url_safe-2.branch [
+      | inl way ↦ rw way.if-is_url_safe-2.is way.value-is
+      | inr way ↦ rw way.if-is_url_safe-2.is way.value-is
+    ]
+
+value-lane : (known : needs.wide-values-at-returns-clause-finds) (i : ℕ) → i < 32 →
+    get_or known.bitand.result i 0
+      ≡ undone known.args.is_url_safe (take 16 (drop (16 * (i / 16)) (back known.args.is_url_safe)))
+          (get_or known.args.text i 0)
+value-lane known i below =
+    let u : Bool = known.args.is_url_safe in
+    let text : List ℕ = known.args.text in
+    let c : ℕ = get_or text i 0 in
+    let size = known.ranges.text-length in
+    let row : List ℕ = take 16 (drop (16 * (i / 16)) (back u)) in
+    let moved : get_or known.add-moved.result i 0 ≡ (c + get_or row (c / 2 ^ 4) 0) % 2 ^ 8 =
+      lane_of {f = λ x y. (x + y) % 2 ^ 8} i size known.swizzle_dyn_within.range-length below
+        known.add-moved.ensures.value
+      ∙ ap (λ n. (c + n) % 2 ^ 8)
+          (looked_up known.from_array-steps.result known.shr.result known.swizzle_dyn_within.result i
+            known.shr.range-length below known.swizzle_dyn_within.ensures.value
+          ∙ λ j. get_or (take 16 (drop (16 * (i / 16)) (back-are known j)))
+              (lane_with {f = λ x y. x / 2 ^ (y % 8)} 4 i size below known.splat.ensures.value
+                known.shr.ensures.value j) 0) in
+    let splat : List ℕ = replicate 32 known.if-is_url_safe-2.value in
+    let mask : List Bool = zip_with eqb text splat in
+    let long : length splat ≡ 32 = length-replicate 32 known.if-is_url_safe-2.value in
+    let masks : length mask ≡ 32 = length-zip_with eqb text splat ∙ omega only (size, long) in
+    let is_last : get_or mask i false ≡ eqb c (cond u 95 47) =
+      get_or-zip_with eqb text splat i 0 0 false (omega only (size, below)) (omega only (long, below))
+      ∙ ap (eqb c) (get_or-replicate known.if-is_url_safe-2.value 0 32 below ∙ last-is known) in
+    let same_mask : known.select.result
+        ≡ select_lanes mask (replicate 32 63) known.add-moved.result =
+      known.select.ensures.value
+      ∙ λ j. select_lanes
+          ((known.simd_eq-is_last.ensures.value ∙ ap (zip_with eqb text) known.splat-2.ensures.value) j)
+          (known.splat-3.ensures.value j) known.add-moved.result in
+      lane_with {f = bit_and} 63 i known.select.range-length below known.splat-4.ensures.value
+        known.bitand.ensures.value
+      ∙ ap (λ n. bit_and n 63)
+          (ap (λ l. get_or l i 0) same_mask
+          ∙ get_or-select_lanes mask (replicate 32 63) known.add-moved.result i 0
+              (omega only (masks, below)) (omega only (length-replicate {A = ℕ} 32 63, below))
+              (omega only (known.add-moved.range-length, below))
+          ∙ λ j. cond (is_last j) (get_or-replicate 63 0 32 below j) (moved j))
+
+pub wide-values-small : needs.wide-values-returns-clause-small-goal
+wide-values-small known =
+    everywhere known.bitand.result 32 64 known.bitand.range-length omega λ i below.
+      let n : ℕ = get_or known.select.result i 0 in
+        rw (lane_with {f = bit_and} 63 i known.select.range-length below known.splat-4.ensures.value
+              known.bitand.ensures.value, low-6 n)
+          omega
+
+pub wide-values-finds : needs.wide-values-returns-clause-finds-goal
+wide-values-finds known i v small is =
+    let u : Bool = known.args.is_url_safe in
+    let below : i < 32 = omega only (at_bound known.args.text i is, known.ranges.text-length) in
+    let c : get_or known.args.text i 0 ≡ symbol u v =
+      some_inj.0
+        (sym (get_elem?-eq-get_or known.args.text 0 {n = i} (omega only (known.ranges.text-length, below))) ∙ is) in
+      get_elem?-eq-get_or known.bitand.result 0 {n = i} (omega only (known.bitand.range-length, below))
+      ∙ ap some
+          (value-lane known i below
+          ∙ ap (undone u (take 16 (drop (16 * (i / 16)) (back u)))) c
+          ∙ back_is u (i / 16) v (omega only below) small)
+
+-- ---- Guessing and checking
+
+pub wide-decode-decodes : needs.wide-decode-returns-clause-decodes-goal
+wide-decode-decodes known bytes is =
+    elim known.if-all.branch [
+      | inl way ↦
+        let same : known.symbols.result ≡ known.from_slice-text.result =
+          all_same known.symbols.result known.from_slice-text.result
+            (known.symbols.range-length ∙ sym known.from_slice-text.range-length)
+            (ap all (sym known.simd_eq.ensures.value) ∙ sym known.all.ensures.value ∙ way.if-all.is) in
+        let group : bytes ≡ way.join.result = some_inj.0 (sym is ∙ way.value-is) in
+          rw group
+            (way.join.ensures.bytes,
+            λ p. way.join.ensures.joins known.args.is_url_safe p ∙ sym known.symbols.ensures.value ∙ same
+              ∙ known.from_slice-text.ensures.value)
+      | inr way ↦ absurd (cc only (is, way.value-is))
+    ]
+
+pub wide-decode-refuses : needs.wide-decode-returns-clause-refuses-goal
+wide-decode-refuses known is =
+    elim known.if-all.branch [
+      | inl way ↦ absurd (cc only (is, way.value-is))
+      | inr way ↦
+        let u : Bool = known.args.is_url_safe in
+        let text : List ℕ = known.from_slice-text.result in
+        let values : List ℕ = known.values-values.result in
+        let found : (i : ℕ) × (i < length known.symbols.result)
+            × (get_or known.symbols.result i 0 ≢ get_or text i 0) =
+          one_differs known.symbols.result text
+            (known.symbols.range-length ∙ sym known.from_slice-text.range-length)
+            (ap all (sym known.simd_eq.ensures.value) ∙ sym known.all.ensures.value ∙ way.if-all.is) in
+        let i : ℕ = found.0 in
+        let below : i < 32 = omega only (found.1, known.symbols.range-length) in
+        let here : get_or text i 0 ≡ get_or known.args.text.now i 0 =
+          ap (λ l. get_or l i 0) known.from_slice-text.ensures.value ∙ get_or-take 32 known.args.text.now i 0 below in
+          (i, below, λ v small same.
+            let there : get_elem? text i ≡ some (symbol u v) =
+              get_elem?-eq-get_or text 0 {n = i} (omega only (known.from_slice-text.range-length, below))
+              ∙ ap some (here ∙ sym same) in
+            let value : get_elem? values i ≡ some v = known.values-values.ensures.finds i v small there in
+            let inside : i < length values = at_bound values i value in
+            let is_v : get_or values i 0 ≡ v =
+              some_inj.0 (sym (get_elem?-eq-get_or values 0 {n = i} inside) ∙ value) in
+              found.2
+                (ap (λ l. get_or l i 0) known.symbols.ensures.value
+                ∙ get_or-map_of_lt values 0 0 i (symbol u) inside ∙ ap (symbol u) is_v ∙ same ∙ sym here))
+    ]

@@ -181,5 +181,15 @@ fn main() {
             let w: Vec<u8> = (0..wlen).map(|_| r.next() as u8).collect();
             writeln!(out, "d {} {}|{}", n, hex(&w), answer_decode(e, &w)).unwrap();
         }
+        // Long inputs, for the code that takes 16 or 24 bytes at a time: every length to 600, and a text of about
+        // the same length, sometimes with a wrong character or padding inside.
+        for len in 0..600usize {
+            let x: Vec<u8> = (0..len).map(|_| r.next() as u8).collect();
+            let s = e.encode(&x);
+            writeln!(out, "e {} {}|0 0 {}", n, hex(&x), hex(s.as_bytes())).unwrap();
+            writeln!(out, "d {} {}|{}", n, hex(s.as_bytes()), answer_decode(e, s.as_bytes())).unwrap();
+            let t = text(&mut r, e, s.len());
+            writeln!(out, "d {} {}|{}", n, hex(&t), answer_decode(e, &t)).unwrap();
+        }
     }
 }

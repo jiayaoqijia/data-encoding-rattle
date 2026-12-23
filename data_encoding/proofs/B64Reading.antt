@@ -1,0 +1,244 @@
+-- Copyright 2026 The data-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Reading 32 characters with the vector code of `wide`: if they are the RFC's text of 24 bytes, and the table of
+-- values reads each symbol of that alphabet as its value, then they are eight more blocks of `pad_blocks` (and of
+-- `bytes`), and those blocks give the 24 bytes.
+
+from RattleGenerated.Prelude use ThisTarget
+mod B64Reading ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.data_encoding.specs use AreBytes, bytes, first_bad, pad_blocks, rfc_encode, rfc_symbol, value, yblock
+from Rattle.data_encoding.specs.Rfc use encode, symbol
+from Rattle.data_encoding.crate.proofs.B64Groups use encode-append
+from Rattle.data_encoding.crate.proofs.Wide use bytes6-step, fb6, pad6-step, yblock6, yblock6n
+from native.List use
+    drop, drop-eq-get_or-cons, get_or, get_or-append_right, get_or-drop, get_or-take, length, length-drop,
+    length-take_of_le, take, take-append-drop, take-suc
+from std.Bool use Bool, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from RattleGenerated.Prelude use Ok, Result, None, ltb
+from Rattle.data_encoding.types use DecodeKind
+
+the : (T : Type 0) → T → T
+the T t = t
+
+-- Each element of bytes is below 256, also past the end.
+pub byte-of : (l : List ℕ) → AreBytes l → (i : ℕ) → get_or l i 0 < 256
+unfolding get_or
+byte-of [] fine i = omega
+byte-of (x ∷ l) fine zero = fine.0
+byte-of (x ∷ l) fine (suc i) = byte-of l fine.1 i
+
+-- The text of `3 * n` bytes has `4 * n` characters.
+pub enc-len : (u p : Bool) (n : ℕ) (l : List ℕ) → 3 * n ≤ length l → length (encode u p (take (3 * n) l)) ≡ 4 * n
+enc-len u p zero l long = refl
+enc-len u p (suc n) [] long = absurd (omega only (long))
+enc-len u p (suc n) (x ∷ []) long = absurd (omega only (long))
+enc-len u p (suc n) (x ∷ y ∷ []) long = absurd (omega only (long))
+enc-len u p (suc n) (x ∷ y ∷ z ∷ rest) long =
+    ap (λ m. length (encode u p (take m (x ∷ y ∷ z ∷ rest)))) (the (3 * suc n ≡ suc (suc (suc (3 * n)))) (omega))
+    ∙ omega (enc-len u p n rest (omega only (long)))
+
+-- The four symbols of group `j` of a text, with what comes before and after it.
+abbrev pub four : Bool → (a b c : ℕ) → List ℕ → List ℕ
+four u a b c rest = symbol u (a / 4) ∷ symbol u (a % 4 * 16 + b / 16) ∷ symbol u (b % 16 * 4 + c / 64) ∷ symbol u (c % 64) ∷ rest
+
+group-split : (u p : Bool) (G : List ℕ) (j : ℕ) → 3 * j + 3 ≤ length G →
+    encode u p G ≡ encode u p (take (3 * j) G)
+      ++ four u (get_or G (3 * j) 0) (get_or G (3 * j + 1) 0) (get_or G (3 * j + 2) 0) (encode u p (drop (3 * j + 3) G))
+group-split u p G j long =
+    let d0 = drop-eq-get_or-cons G (3 * j) 0 (omega only long) in
+    let d1 = drop-eq-get_or-cons G (suc (3 * j)) 0 (omega only long) in
+    let d2 = drop-eq-get_or-cons G (suc (suc (3 * j))) 0 (omega only long) in
+    let i1 : suc (3 * j) ≡ 3 * j + 1 = omega in
+    let i2 : suc (suc (3 * j)) ≡ 3 * j + 2 = omega in
+    let i3 : suc (suc (suc (3 * j))) ≡ 3 * j + 3 = omega in
+    let tail : drop (3 * j) G
+        ≡ get_or G (3 * j) 0 ∷ get_or G (3 * j + 1) 0 ∷ get_or G (3 * j + 2) 0 ∷ drop (3 * j + 3) G =
+      rw (← i1, ← i2, ← i3) (d0 ∙ ap (λ r. get_or G (3 * j) 0 ∷ r) (d1 ∙ ap (λ r. get_or G (suc (3 * j)) 0 ∷ r) d2)) in
+      ap (encode u p) (sym (take-append-drop (3 * j) G))
+      ∙ encode-append u p j (take (3 * j) G) (drop (3 * j) G) (length-take_of_le (3 * j) G (omega only long))
+      ∙ ap (λ r. encode u p (take (3 * j) G) ++ encode u p r) tail
+
+-- The value of a symbol, by a table that reads the alphabet.
+abbrev pub Reads : Bool → List ℕ → Type 0
+Reads u vals = (v : ℕ) → v < 64 → value vals (rfc_symbol u v) ≡ v
+
+-- Three more bytes at the front.
+take-three : (m : List ℕ) (i : ℕ) → i + 3 ≤ length m →
+    take (i + 3) m ≡ take i m ++ (get_or m i 0 ∷ get_or m (i + 1) 0 ∷ get_or m (i + 2) 0 ∷ [])
+take-three m i long =
+    let s1 : i + 3 ≡ suc (i + 2) = omega in
+    let s2 : i + 2 ≡ suc (i + 1) = omega in
+    let s3 : i + 1 ≡ suc i = omega in
+    let t1 = take-suc m (i + 2) 0 (omega only long) in
+    let t2 = take-suc m (i + 1) 0 (omega only long) in
+    let t3 = take-suc m i 0 (omega only long) in
+    let a = get_or m i 0 in
+    let b = get_or m (i + 1) 0 in
+    let c = get_or m (i + 2) 0 in
+      ap (λ n. take n m) s1 ∙ t1 ∙ ap (λ t. t ++ [ c ]) (ap (λ n. take n m) s2 ∙ t2)
+      ∙ ap (λ t. (t ++ [ b ]) ++ [ c ]) (ap (λ n. take n m) s3 ∙ t3)
+      ∙ append_assoc (take i m ++ [ a ]) [ b ] [ c ] ∙ append_assoc (take i m) [ a ] (b ∷ c ∷ [])
+
+-- The four characters of group `j` of the 32 from `s`.
+pub chars-at : (u : Bool) (t G : List ℕ) (s j i : ℕ) → length G ≡ 24 → encode u true G ≡ take 32 (drop s t) → j < 8 →
+    i < 4 → get_or t (s + (4 * j + i)) 0
+      ≡ get_or (four u (get_or G (3 * j) 0) (get_or G (3 * j + 1) 0) (get_or G (3 * j + 2) 0)
+          (encode u true (drop (3 * j + 3) G))) i 0
+chars-at u t G s j i size same small tiny =
+    let E = encode u true (take (3 * j) G) in
+    let F = four u (get_or G (3 * j) 0) (get_or G (3 * j + 1) 0) (get_or G (3 * j + 2) 0)
+      (encode u true (drop (3 * j + 3) G)) in
+    let len : length E ≡ 4 * j = enc-len u true j G (omega only (size, small)) in
+      sym (get_or-drop s t (4 * j + i) 0)
+      ∙ sym (get_or-take 32 (drop s t) (4 * j + i) 0 (omega only (small, tiny)))
+      ∙ ap (λ l. get_or l (4 * j + i) 0) (sym same ∙ group-split u true G j (omega only (size, small)))
+      ∙ get_or-append_right E F 0 (4 * j + i) (omega only (len))
+      ∙ ap (λ n. get_or F n 0) (the (4 * j + i - length E ≡ i) (omega only (len)))
+
+-- One group: its four characters are symbols whose values make the number of its three bytes.
+group-bytes : (a b c : ℕ) → a < 256 → b < 256 → c < 256 →
+    let y = (a / 4) * 262144 + (a % 4 * 16 + b / 16) * 4096 + (b % 16 * 4 + c / 64) * 64 + c % 64 in
+    (y / 2 ^ 16 % 256 ≡ a) × (y / 2 ^ 8 % 256 ≡ b) × (y / 1 % 256 ≡ c)
+group-bytes a b c ha hb hc = (omega, omega, omega)
+
+-- `j` more blocks of a padded text, from block `k`.
+pub read-steps : (u ctb : Bool) (vals t : List ℕ) (k : ℕ) (out G : List ℕ) → Reads u vals
+    → length G ≡ 24 → AreBytes G → encode u true G ≡ take 32 (drop (4 * k) t)
+    → pad_blocks 6 true ctb vals t k ≡ Ok out → (j : ℕ) → j ≤ 8
+    → pad_blocks 6 true ctb vals t (k + j) ≡ Ok (out ++ take (3 * j) G)
+read-steps u ctb vals t k out G reads size fine same hw zero small =
+    ap (pad_blocks 6 true ctb vals t) (the (k + 0 ≡ k) omega) ∙ hw ∙ ap (λ l. Ok l) (sym (append-nil out))
+read-steps u ctb vals t k out G reads size fine same hw (suc j) small =
+    let later = read-steps u ctb vals t k out G reads size fine same hw j (omega only small) in
+    let a = get_or G (3 * j) 0 in
+    let b = get_or G (3 * j + 1) 0 in
+    let c = get_or G (3 * j + 2) 0 in
+    let ha = byte-of G fine (3 * j) in
+    let hb = byte-of G fine (3 * j + 1) in
+    let hc = byte-of G fine (3 * j + 2) in
+    let R = encode u true (drop (3 * j + 3) G) in
+    let s = 4 * (k + j) in
+    let c0 : get_or t s 0 ≡ symbol u (a / 4) =
+      ap (λ n. get_or t n 0) (the (s ≡ 4 * k + (4 * j + 0)) omega)
+      ∙ chars-at u t G (4 * k) j 0 size same (omega only small) omega in
+    let c1 : get_or t (s + 1) 0 ≡ symbol u (a % 4 * 16 + b / 16) =
+      ap (λ n. get_or t n 0) (the (s + 1 ≡ 4 * k + (4 * j + 1)) omega)
+      ∙ chars-at u t G (4 * k) j 1 size same (omega only small) omega in
+    let c2 : get_or t (s + 2) 0 ≡ symbol u (b % 16 * 4 + c / 64) =
+      ap (λ n. get_or t n 0) (the (s + 2 ≡ 4 * k + (4 * j + 2)) omega)
+      ∙ chars-at u t G (4 * k) j 2 size same (omega only small) omega in
+    let c3 : get_or t (s + 3) 0 ≡ symbol u (c % 64) =
+      ap (λ n. get_or t n 0) (the (s + 3 ≡ 4 * k + (4 * j + 3)) omega)
+      ∙ chars-at u t G (4 * k) j 3 size same (omega only small) omega in
+    let v0 : value vals (get_or t s 0) ≡ a / 4 = ap (value vals) c0 ∙ reads (a / 4) (omega only ha) in
+    let v1 : value vals (get_or t (s + 1) 0) ≡ a % 4 * 16 + b / 16 =
+      ap (value vals) c1 ∙ reads (a % 4 * 16 + b / 16) (omega only hb) in
+    let v2 : value vals (get_or t (s + 2) 0) ≡ b % 16 * 4 + c / 64 =
+      ap (value vals) c2 ∙ reads (b % 16 * 4 + c / 64) (omega only hc) in
+    let v3 : value vals (get_or t (s + 3) 0) ≡ c % 64 = ap (value vals) c3 ∙ reads (c % 64) omega in
+    let fb = fb6 vals t s (rw v0 (omega only ha)) (rw v1 (omega only hb)) (rw v2 (omega only hc)) (rw v3 omega) in
+    let W = out ++ take (3 * j) G in
+    let step = pad6-step ctb vals t W (k + j) later fb in
+    let Y = (a / 4) * 262144 + (a % 4 * 16 + b / 16) * 4096 + (b % 16 * 4 + c / 64) * 64 + c % 64 in
+    let ey : yblock 6 true vals t s 4 0 ≡ Y = yblock6 vals t s ∙ omega only (v0, v1, v2, v3) in
+    let gb = group-bytes a b c ha hb hc in
+    let bytes3 : (Y / 2 ^ 16 % 256 ∷ Y / 2 ^ 8 % 256 ∷ Y / 1 % 256 ∷ []) ≡ (a ∷ b ∷ c ∷ []) =
+      rw (gb.0, gb.1, gb.2) refl in
+    let three : take (3 * suc j) G ≡ take (3 * j) G ++ (a ∷ b ∷ c ∷ []) =
+      ap (λ n. take n G) (the (3 * suc j ≡ 3 * j + 3) omega) ∙ take-three G (3 * j) (omega only (size, small)) in
+      ap (pad_blocks 6 true ctb vals t) (the (k + suc j ≡ suc (k + j)) omega) ∙ step
+      ∙ ap (λ y. Ok (W ++ (y / 2 ^ 16 % 256 ∷ y / 2 ^ 8 % 256 ∷ y / 1 % 256 ∷ []))) ey
+      ∙ ap (λ l. Ok (W ++ l)) bytes3 ∙ ap (λ l. Ok l) (append_assoc out (take (3 * j) G) (a ∷ b ∷ c ∷ []))
+      ∙ ap (λ l. Ok (out ++ l)) (sym three)
+
+-- The same without padding: `j` more blocks of `bytes` of the part of `n` characters from `s`.
+pub part-steps : (u : Bool) (vals t : List ℕ) (s n k : ℕ) (G : List ℕ) → Reads u vals
+    → length G ≡ 24 → AreBytes G → encode u true G ≡ take 32 (drop (s + 4 * k) t) → 4 * k + 32 ≤ n
+    → (j : ℕ) → j ≤ 8 → bytes 6 true vals t s n (k + j) ≡ bytes 6 true vals t s n k ++ take (3 * j) G
+part-steps u vals t s n k G reads size fine same long zero small =
+    ap (bytes 6 true vals t s n) (the (k + 0 ≡ k) omega) ∙ sym (append-nil (bytes 6 true vals t s n k))
+part-steps u vals t s n k G reads size fine same long (suc j) small =
+    let later = part-steps u vals t s n k G reads size fine same long j (omega only small) in
+    let a = get_or G (3 * j) 0 in
+    let b = get_or G (3 * j + 1) 0 in
+    let c = get_or G (3 * j + 2) 0 in
+    let ha = byte-of G fine (3 * j) in
+    let hb = byte-of G fine (3 * j + 1) in
+    let hc = byte-of G fine (3 * j + 2) in
+    let i = s + 4 * (k + j) in
+    let c0 : get_or t i 0 ≡ symbol u (a / 4) =
+      ap (λ m. get_or t m 0) (the (i ≡ s + 4 * k + (4 * j + 0)) omega)
+      ∙ chars-at u t G (s + 4 * k) j 0 size same (omega only small) omega in
+    let c1 : get_or t (i + 1) 0 ≡ symbol u (a % 4 * 16 + b / 16) =
+      ap (λ m. get_or t m 0) (the (i + 1 ≡ s + 4 * k + (4 * j + 1)) omega)
+      ∙ chars-at u t G (s + 4 * k) j 1 size same (omega only small) omega in
+    let c2 : get_or t (i + 2) 0 ≡ symbol u (b % 16 * 4 + c / 64) =
+      ap (λ m. get_or t m 0) (the (i + 2 ≡ s + 4 * k + (4 * j + 2)) omega)
+      ∙ chars-at u t G (s + 4 * k) j 2 size same (omega only small) omega in
+    let c3 : get_or t (i + 3) 0 ≡ symbol u (c % 64) =
+      ap (λ m. get_or t m 0) (the (i + 3 ≡ s + 4 * k + (4 * j + 3)) omega)
+      ∙ chars-at u t G (s + 4 * k) j 3 size same (omega only small) omega in
+    let v0 : value vals (get_or t i 0) ≡ a / 4 = ap (value vals) c0 ∙ reads (a / 4) (omega only ha) in
+    let v1 : value vals (get_or t (i + 1) 0) ≡ a % 4 * 16 + b / 16 =
+      ap (value vals) c1 ∙ reads (a % 4 * 16 + b / 16) (omega only hb) in
+    let v2 : value vals (get_or t (i + 2) 0) ≡ b % 16 * 4 + c / 64 =
+      ap (value vals) c2 ∙ reads (b % 16 * 4 + c / 64) (omega only hc) in
+    let v3 : value vals (get_or t (i + 3) 0) ≡ c % 64 = ap (value vals) c3 ∙ reads (c % 64) omega in
+    let B = bytes 6 true vals t s n k in
+    let Y = (a / 4) * 262144 + (a % 4 * 16 + b / 16) * 4096 + (b % 16 * 4 + c / 64) * 64 + c % 64 in
+    let at : (m : ℕ) → s + 4 * (k + j) + m ≡ s + 4 * (k + j) + m = λ m. refl in
+    let ey : yblock 6 true vals t s n (k + j) ≡ Y =
+      yblock6n vals t s n (k + j) (omega only (long, small))
+      ∙ omega only (v0, v1, v2, v3) in
+    let gb = group-bytes a b c ha hb hc in
+    let bytes3 : (Y / 2 ^ 16 % 256 ∷ Y / 2 ^ 8 % 256 ∷ Y / 1 % 256 ∷ []) ≡ (a ∷ b ∷ c ∷ []) =
+      rw (gb.0, gb.1, gb.2) refl in
+    let three : take (3 * suc j) G ≡ take (3 * j) G ++ (a ∷ b ∷ c ∷ []) =
+      ap (λ m. take m G) (the (3 * suc j ≡ 3 * j + 3) omega) ∙ take-three G (3 * j) (omega only (size, small)) in
+      ap (bytes 6 true vals t s n) (the (k + suc j ≡ k + j + 1) omega)
+      ∙ bytes6-step vals t s n (k + j) (omega only (long, small))
+      ∙ ap (λ y. bytes 6 true vals t s n (k + j) ++ [ y / 2 ^ 16 % 256, y / 2 ^ 8 % 256, y / 1 % 256 ]) ey
+      ∙ ap (λ l. bytes 6 true vals t s n (k + j) ++ l) bytes3
+      ∙ ap (λ l. l ++ (a ∷ b ∷ c ∷ [])) later
+      ∙ append_assoc B (take (3 * j) G) (a ∷ b ∷ c ∷ [])
+      ∙ ap (λ l. B ++ l) (sym three)
+
+-- Characters that are symbols, one after another, leave no first bad one.
+pub good-steps : (b : ℕ) (vals t : List ℕ) (s j : ℕ) → first_bad b vals t s j ≡ None → (m : ℕ)
+    → ((i : ℕ) → i < m → value vals (get_or t (s + j + i) 0) < 2 ^ b) → first_bad b vals t s (j + m) ≡ None
+good-steps b vals t s j none zero each = ap (first_bad b vals t s) (the (j + 0 ≡ j) omega) ∙ none
+good-steps b vals t s j none (suc m) each =
+    let later = good-steps b vals t s j none m (λ i small. each i (omega only small)) in
+    let here : value vals (get_or t (s + (j + m)) 0) < 2 ^ b =
+      rw (ap (λ i. value vals (get_or t i 0)) (the (s + (j + m) ≡ s + j + m) omega)) (each m omega) in
+    let fine : ltb (value vals (get_or t (s + (j + m)) 0)) (2 ^ b) ≡ true = grind (here) in
+      ap (first_bad b vals t s) (the (j + suc m ≡ suc (j + m)) omega) ∙ rw (later, fine) refl
+
+-- Each of the four characters of a group is a symbol whose value is below 64.
+four-small : (u : Bool) (vals : List ℕ) → Reads u vals → (a b c : ℕ) (R : List ℕ) → a < 256 → b < 256 → c < 256
+    → (i : ℕ) → i < 4 → value vals (get_or (four u a b c R) i 0) < 64
+four-small u vals reads a b c R ha hb hc zero _ = rw (reads (a / 4) (omega only (ha))) (omega only (ha))
+four-small u vals reads a b c R ha hb hc (suc zero) _ =
+    rw (reads (a % 4 * 16 + b / 16) (omega only (hb))) (omega only (hb))
+four-small u vals reads a b c R ha hb hc (suc (suc zero)) _ =
+    rw (reads (b % 16 * 4 + c / 64) (omega only (hc))) (omega only (hc))
+four-small u vals reads a b c R ha hb hc (suc (suc (suc zero))) _ = rw (reads (c % 64) omega) omega
+four-small u vals reads a b c R ha hb hc (suc (suc (suc (suc i)))) below = absurd omega
+
+-- Every character of RFC 4648's text of 24 bytes is a symbol whose value is below 64.
+pub b64-small : (u : Bool) (vals : List ℕ) → Reads u vals → (t : List ℕ) (p : ℕ) (G : List ℕ) → length G ≡ 24
+    → AreBytes G → encode u true G ≡ take 32 (drop p t) → (i : ℕ) → i < 32 → value vals (get_or t (p + i) 0) < 64
+b64-small u vals reads t p G size fine same i below =
+    let j = i / 4 in
+    let r = i % 4 in
+    let at : get_or t (p + i) 0 ≡ get_or t (p + (4 * j + r)) 0 = ap (λ m. get_or t (p + m) 0) (the (i ≡ 4 * j + r) omega) in
+      rw (at, chars-at u t G p j r size same (omega only below) omega)
+        (four-small u vals reads (get_or G (3 * j) 0) (get_or G (3 * j + 1) 0) (get_or G (3 * j + 2) 0)
+          (encode u true (drop (3 * j + 3) G)) (byte-of G fine (3 * j)) (byte-of G fine (3 * j + 1))
+          (byte-of G fine (3 * j + 2)) r omega)

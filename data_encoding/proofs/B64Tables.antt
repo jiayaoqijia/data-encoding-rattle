@@ -1,0 +1,77 @@
+-- Copyright 2026 The base64-rattle Authors
+-- Copyright 2026 The data-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Every table has the right entries. The proof checker computes the symbol of each of the 64 values.
+
+from RattleGenerated.Prelude use ThisTarget
+mod B64Tables {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.data_encoding.crate.contracts {𝓁} use
+    wide-STANDARD_BACK-value, wide-STANDARD_STEPS-value,
+    wide-URL_SAFE_BACK-value, wide-URL_SAFE_STEPS-value
+from Rattle.data_encoding.crate.proofs.B64Lanes use every, every_is
+from Rattle.data_encoding.specs.Rfc use symbol
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use some
+from std.Path use refl, ◌∙◌, ◌≡◌
+
+-- ---- What the vector code adds to a value
+
+abbrev pub class : ℕ → ℕ
+class v = (v - 51 + min (v - 25) 1) % 2 ^ 8
+
+abbrev adds_up : Bool → List ℕ → Bool
+adds_up u row = every 64 λ v. eqb ((v + get_or row (class v) 0) % 2 ^ 8) (symbol u v)
+
+abbrev pub steps : Bool → List ℕ
+steps u = cond u wide-URL_SAFE_STEPS-value wide-STANDARD_STEPS-value
+
+steps_right : (u : Bool) (block : ℕ) → block < 2 → adds_up u (take 16 (drop (16 * block) (steps u))) ≡ true
+unfolding symbol
+steps_right true zero _ = refl
+steps_right true (suc zero) _ = refl
+steps_right false zero _ = refl
+steps_right false (suc zero) _ = refl
+steps_right true (suc (suc _)) below = absurd omega
+steps_right false (suc (suc _)) below = absurd omega
+
+pub step_is : (u : Bool) (block v : ℕ) → block < 2 → v < 64 →
+    (v + get_or (take 16 (drop (16 * block) (steps u))) (class v) 0) % 2 ^ 8 ≡ symbol u v
+step_is u block v below small =
+    let row : List ℕ = take 16 (drop (16 * block) (steps u)) in
+      grind_qf only (every_is 64 (λ v. eqb ((v + get_or row (class v) 0) % 2 ^ 8) (symbol u v)) v
+        (steps_right u block below) small)
+
+-- ---- What it adds to a symbol
+
+-- What the code makes of one byte of text.
+abbrev pub undone : Bool → List ℕ → ℕ → ℕ
+undone u row c =
+    bit_and (cond (eqb c (cond u 95 47)) 63 ((c + get_or row (c / 2 ^ 4) 0) % 2 ^ 8)) 63
+
+abbrev undoes : Bool → List ℕ → Bool
+undoes u row = every 64 λ v. eqb (undone u row (symbol u v)) v
+
+abbrev pub back : Bool → List ℕ
+back u = cond u wide-URL_SAFE_BACK-value wide-STANDARD_BACK-value
+
+back_right : (u : Bool) (block : ℕ) → block < 2 → undoes u (take 16 (drop (16 * block) (back u))) ≡ true
+unfolding symbol
+back_right true zero _ = refl
+back_right true (suc zero) _ = refl
+back_right false zero _ = refl
+back_right false (suc zero) _ = refl
+back_right true (suc (suc _)) below = absurd omega
+back_right false (suc (suc _)) below = absurd omega
+
+pub back_is : (u : Bool) (block v : ℕ) → block < 2 → v < 64 →
+    undone u (take 16 (drop (16 * block) (back u))) (symbol u v) ≡ v
+back_is u block v below small =
+    let row : List ℕ = take 16 (drop (16 * block) (back u)) in
+      grind_qf only (every_is 64 (λ v. eqb (undone u row (symbol u v)) v) v (back_right u block below) small)

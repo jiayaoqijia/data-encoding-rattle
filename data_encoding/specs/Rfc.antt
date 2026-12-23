@@ -1,0 +1,43 @@
+-- Copyright 2026 The base64-rattle Authors
+-- Copyright 2026 The data-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Base64, as RFC 4648 defines it. The section numbers are that document's.
+--
+-- A byte is a number below 256, and text is the list of its ASCII codes. This file is all that a
+-- reader has to compare with the standard.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond
+from std.List use List, [], ◌∷◌
+
+-- Section 4, table 1: A to Z, a to z, 0 to 9, and two symbols that depend on the alphabet. Section 5,
+-- table 2, has `-` and `_` in place of `+` and `/`.
+unfoldable pub symbol : (is_url_safe : Bool) → ℕ → ℕ
+symbol is_url_safe v =
+    cond (ltb v 26) (65 + v)
+      (cond (ltb v 52) (97 + (v - 26))
+        (cond (ltb v 62) (48 + (v - 52))
+          (cond (eqb v 62) (cond is_url_safe 45 43) (cond is_url_safe 95 47))))
+
+-- Section 3.2: the padding character `=` may be left out.
+abbrev pub padding : (is_padded : Bool) → List ℕ → List ℕ
+padding is_padded signs = cond is_padded signs []
+
+-- Section 4: 24 bits at a time, as four symbols of 6 bits. At the end, zero bits are added on the
+-- right to make whole symbols, and then `=` fills up the group.
+abbrev pub encode : (is_url_safe is_padded : Bool) → List ℕ → List ℕ
+encode u p [] = []
+encode u p (x ∷ []) = symbol u (x / 4) ∷ symbol u (x % 4 * 16) ∷ padding p [ 61, 61 ]
+encode u p (x ∷ y ∷ []) =
+    symbol u (x / 4) ∷ symbol u (x % 4 * 16 + y / 16) ∷ symbol u (y % 16 * 4) ∷ padding p [ 61 ]
+encode u p (x ∷ y ∷ z ∷ rest) =
+    symbol u (x / 4) ∷ symbol u (x % 4 * 16 + y / 16) ∷ symbol u (y % 16 * 4 + z / 64)
+      ∷ symbol u (z % 64)
+      ∷ encode u p rest
+
+-- Every number is a byte.
+abbrev pub AreBytes : List ℕ → Type 0
+AreBytes [] = Unit
+AreBytes (x ∷ rest) = (x < 256) × AreBytes rest

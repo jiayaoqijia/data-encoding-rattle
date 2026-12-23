@@ -1,0 +1,235 @@
+-- Copyright 2026 The data-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Hexadecimal 16 bytes at a time: the 32 digits of the vector code of `hex` are 16 more blocks of `chars`, and 32
+-- digits that the vector code reads are 16 more blocks of `bytes`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod HexVectors ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.data_encoding.crate.needs use
+    impl-Encoding-write_hex-vectors-init-goal, impl-Encoding-write_hex-vectors-preserved-goal,
+    impl-Encoding-write_hex-returns-goal, impl-Encoding-part_hex-vectors-init-goal,
+    impl-Encoding-part_hex-vectors-preserved-goal, impl-Encoding-part_hex-returns-goal,
+    impl-Encoding-write_hex-returns-then-len-lt16-goal, impl-Encoding-part_hex-returns-then-n-lt32-goal,
+    impl-Encoding-write_vectors-returns-then-len-lt32-goal, impl-Encoding-good_vectors-pairs-preserved-goal
+from Rattle.data_encoding.crate.proofs.B64Reading use good-steps
+from Rattle.data_encoding.specs use first_bad
+from Rattle.data_encoding.crate.proofs.B64Vectors use byte-at
+from Rattle.data_encoding.crate.proofs.Wide use bytes4-step, chars4-step, xblock4, yblock4n
+from Rattle.data_encoding.specs use at, bytes, chars, hex_symbol, value, xblock, yblock
+from Rattle.data_encoding.crate.proofs.B64Lanes use everywhere
+from native.List use drop, get_or, get_or-drop, length, take, take-suc, take_of_length-le
+from std.Bool use Bool, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+the : (T : Type 0) → T → T
+the T t = t
+
+two-more : (R : List ℕ) (m : ℕ) → 2 * m + 2 ≤ length R →
+    take (2 * suc m) R ≡ take (2 * m) R ++ (get_or R (2 * m) 0 ∷ get_or R (2 * m + 1) 0 ∷ [])
+two-more R m long =
+    let a = get_or R (2 * m) 0 in
+    let one : suc (2 * m) ≡ 2 * m + 1 = omega in
+      ap (λ n. take n R) (the (2 * suc m ≡ suc (suc (2 * m))) omega)
+      ∙ take-suc R (suc (2 * m)) 0 (omega only long)
+      ∙ ap (λ t. t ++ [ get_or R (suc (2 * m)) 0 ]) (take-suc R (2 * m) 0 (omega only long))
+      ∙ append_assoc (take (2 * m) R) [ a ] [ get_or R (suc (2 * m)) 0 ]
+      ∙ ap (λ n. take (2 * m) R ++ (a ∷ get_or R n 0 ∷ [])) one
+
+-- Writing: `m` more blocks of hexadecimal are the first `2 * m` digits that the vector code wrote.
+pub hex-writes : (u : Bool) (syms : List ℕ) → ((v : ℕ) → v < 16 → get_or syms v 0 ≡ hex_symbol u v)
+    → (l : List ℕ) → ((i : ℕ) → at l i < 256) → (k : ℕ) → k + 16 ≤ length l → (R : List ℕ) → length R ≡ 32
+    → ((j : ℕ) → j < 16 → (get_or R (2 * j) 0 ≡ hex_symbol u (get_or l (k + j) 0 / 16))
+        × (get_or R (2 * j + 1) 0 ≡ hex_symbol u (get_or l (k + j) 0 % 16)))
+    → (m : ℕ) → m ≤ 16 → chars syms 4 true l (k + m) ≡ chars syms 4 true l k ++ take (2 * m) R
+hex-writes u syms has l fine k long R size lanes zero small =
+    ap (chars syms 4 true l) (the (k + 0 ≡ k) omega) ∙ sym (append-nil (chars syms 4 true l k))
+hex-writes u syms has l fine k long R size lanes (suc m) small =
+    let later = hex-writes u syms has l fine k long R size lanes m (omega only small) in
+    let b = at l (k + m) in
+    let hb : b < 256 = fine (k + m) in
+    let x : xblock 4 true l (k + m) ≡ b = xblock4 l (k + m) in
+    let here = lanes m (omega only small) in
+    let hi : get_or syms (xblock 4 true l (k + m) / 2 ^ 4 % 16) 0 ≡ get_or R (2 * m) 0 =
+      ap (λ y. get_or syms (y / 2 ^ 4 % 16) 0) x ∙ has (b / 2 ^ 4 % 16) omega
+      ∙ ap (hex_symbol u) (the (b / 2 ^ 4 % 16 ≡ b / 16) (omega only (hb))) ∙ sym here.0 in
+    let lo : get_or syms (xblock 4 true l (k + m) / 1 % 16) 0 ≡ get_or R (2 * m + 1) 0 =
+      ap (λ y. get_or syms (y / 1 % 16) 0) x ∙ has (b / 1 % 16) omega
+      ∙ ap (hex_symbol u) (the (b / 1 % 16 ≡ b % 16) omega) ∙ sym here.1 in
+      ap (chars syms 4 true l) (the (k + suc m ≡ k + m + 1) omega)
+      ∙ chars4-step syms l (k + m) (omega only (long, small))
+      ∙ ap (λ c. c ++ [ get_or syms (xblock 4 true l (k + m) / 2 ^ 4 % 16) 0, get_or syms (xblock 4 true l (k + m) / 1 % 16) 0 ]) later
+      ∙ append_assoc (chars syms 4 true l k) (take (2 * m) R) _
+      ∙ ap (λ r. chars syms 4 true l k ++ (take (2 * m) R ++ r))
+          (ap (λ y. y ∷ get_or syms (xblock 4 true l (k + m) / 1 % 16) 0 ∷ []) hi
+          ∙ ap (λ y. get_or R (2 * m) 0 ∷ y ∷ []) lo)
+      ∙ ap (λ r. chars syms 4 true l k ++ r) (sym (two-more R m (omega only (size, small))))
+
+-- Reading: `m` more blocks of hexadecimal are the first `m` bytes that the vector code read.
+pub hex-reads : (u : Bool) (vals : List ℕ) → ((v : ℕ) → v < 16 → value vals (hex_symbol u v) ≡ v)
+    → (t : List ℕ) (s n k : ℕ) → 2 * k + 32 ≤ n → (G : List ℕ) → length G ≡ 16 → ((i : ℕ) → get_or G i 0 < 256)
+    → ((j : ℕ) → j < 16 → (get_or t (s + 2 * k + 2 * j) 0 ≡ hex_symbol u (get_or G j 0 / 16))
+        × (get_or t (s + 2 * k + 2 * j + 1) 0 ≡ hex_symbol u (get_or G j 0 % 16)))
+    → (m : ℕ) → m ≤ 16 → bytes 4 true vals t s n (k + m) ≡ bytes 4 true vals t s n k ++ take m G
+hex-reads u vals reads t s n k long G size fine lanes zero small =
+    ap (bytes 4 true vals t s n) (the (k + 0 ≡ k) omega) ∙ sym (append-nil (bytes 4 true vals t s n k))
+hex-reads u vals reads t s n k long G size fine lanes (suc m) small =
+    let later = hex-reads u vals reads t s n k long G size fine lanes m (omega only small) in
+    let g = get_or G m 0 in
+    let hg : g < 256 = fine m in
+    let here = lanes m (omega only small) in
+    let c0 : get_or t (s + 2 * (k + m)) 0 ≡ hex_symbol u (g / 16) =
+      ap (λ i. get_or t i 0) (the (s + 2 * (k + m) ≡ s + 2 * k + 2 * m) omega) ∙ here.0 in
+    let c1 : get_or t (s + 2 * (k + m) + 1) 0 ≡ hex_symbol u (g % 16) =
+      ap (λ i. get_or t i 0) (the (s + 2 * (k + m) + 1 ≡ s + 2 * k + 2 * m + 1) omega) ∙ here.1 in
+    let v0 : value vals (get_or t (s + 2 * (k + m)) 0) ≡ g / 16 = ap (value vals) c0 ∙ reads (g / 16) (omega only (hg)) in
+    let v1 : value vals (get_or t (s + 2 * (k + m) + 1) 0) ≡ g % 16 = ap (value vals) c1 ∙ reads (g % 16) omega in
+    let y : yblock 4 true vals t s n (k + m) / 1 % 256 ≡ g =
+      ap (λ z. z / 1 % 256) (yblock4n vals t s n (k + m) (omega only (long, small)))
+      ∙ ap (λ z. (z * 16 + value vals (get_or t (s + 2 * (k + m) + 1) 0)) / 1 % 256) v0
+      ∙ ap (λ z. (g / 16 * 16 + z) / 1 % 256) v1 ∙ omega only (hg) in
+      ap (bytes 4 true vals t s n) (the (k + suc m ≡ k + m + 1) omega)
+      ∙ bytes4-step vals t s n (k + m) (omega only (long, small))
+      ∙ ap (λ c. c ++ [ yblock 4 true vals t s n (k + m) / 1 % 256 ]) later
+      ∙ append_assoc (bytes 4 true vals t s n k) (take m G) _
+      ∙ ap (λ z. bytes 4 true vals t s n k ++ (take m G ++ [ z ])) y
+      ∙ ap (λ r. bytes 4 true vals t s n k ++ r) (sym (take-suc G m 0 (omega only (size, small))))
+
+-- ---- The answers
+
+pub impl-Encoding-write_hex-vectors-init {𝓁} : impl-Encoding-write_hex-vectors-init-goal {𝓁}
+impl-Encoding-write_hex-vectors-init known =
+    ( omega, known.hex_alphabet.ensures.value known.in-Some.field-0 known.in-Some.is
+    , sym (append-nil known.args.out.old) )
+
+pub impl-Encoding-write_hex-vectors-preserved {𝓁} : impl-Encoding-write_hex-vectors-preserved-goal {𝓁}
+impl-Encoding-write_hex-vectors-preserved known =
+    let inv = known.vectors.invariant in
+    let u = known.in-Some.field-0 in
+    let l = known.args.input.now in
+    let k = known.vectors.k in
+    let A = known.args.self.now.symbols in
+    let R = known.as_array.result.now in
+    let long : k + 16 ≤ length l = omega (known.vectors-test.is, known.len.ensures.value) in
+    let lanes : (j : ℕ) → j < 16 → (get_or R (2 * j) 0 ≡ hex_symbol u (get_or l (k + j) 0 / 16))
+        × (get_or R (2 * j + 1) 0 ≡ hex_symbol u (get_or l (k + j) 0 % 16)) =
+      λ j small.
+        let e = known.encode.ensures.value j small in
+        let d : get_or known.split_at.result.1.now j 0 ≡ get_or l (k + j) 0 =
+          ap (λ r. get_or r j 0) known.split_at.ensures.rest ∙ get_or-drop k l j 0 in
+          ( ap (λ r. get_or r (2 * j) 0) known.as_array.ensures.value ∙ e.0 ∙ ap (λ z. hex_symbol u (z / 16)) d
+          , ap (λ r. get_or r (2 * j + 1) 0) known.as_array.ensures.value ∙ e.1 ∙ ap (λ z. hex_symbol u (z % 16)) d ) in
+    let step = hex-writes u A inv.1 l (byte-at l known.ranges.input-items) k long R known.as_array.range-length lanes 16 omega in
+    let whole : take 32 R ≡ R = take_of_length-le R {i = 32} (omega only known.as_array.range-length) in
+    ( omega (known.k.is, known.vectors-test.is, known.len.ensures.value), inv.1
+    , known.extend_from_bytes.ensures.value ∙ ap (λ o. o ++ R) inv.2
+      ∙ append_assoc known.args.out.old (chars A 4 true l k) R
+      ∙ ap (λ r. known.args.out.old ++ (chars A 4 true l k ++ r)) (sym whole)
+      ∙ ap (λ r. known.args.out.old ++ r) (sym step)
+      ∙ ap (λ n. known.args.out.old ++ chars A 4 true l n) (sym known.k.is) )
+
+pub impl-Encoding-write_hex-returns {𝓁} : impl-Encoding-write_hex-returns-goal {𝓁}
+impl-Encoding-write_hex-returns known =
+    elim known.after-match-hex_alphabet.branch [
+      | inl w ↦ rw (known.end-out, w.out-is, w.k-is) (omega only w.vectors.invariant.0, w.vectors.invariant.2)
+      | inr w ↦ rw (known.end-out, w.out-is, w.k-is) (omega, sym (append-nil known.args.out.old))
+    ]
+
+pub impl-Encoding-part_hex-vectors-init {𝓁} : impl-Encoding-part_hex-vectors-init-goal {𝓁}
+impl-Encoding-part_hex-vectors-init known =
+    ( omega, known.requires.2, known.hex_values.ensures.value known.in-Some.field-0 known.in-Some.is
+    , sym (append-nil known.args.out.old) )
+
+pub impl-Encoding-part_hex-vectors-preserved {𝓁} : impl-Encoding-part_hex-vectors-preserved-goal {𝓁}
+impl-Encoding-part_hex-vectors-preserved known =
+    let inv = known.vectors.invariant in
+    let u = known.in-Some.field-0 in
+    let t = known.args.t.now in
+    let s = known.args.s in
+    let n = known.args.n in
+    let k = known.vectors.k in
+    let V = known.args.self.now.values in
+    let G = known.in-Some-decode.field-0 in
+    let got = known.decode-group.ensures.value G known.in-Some-decode.is in
+    let lanes : (j : ℕ) → j < 16 → (get_or t (s + 2 * k + 2 * j) 0 ≡ hex_symbol u (get_or G j 0 / 16))
+        × (get_or t (s + 2 * k + 2 * j + 1) 0 ≡ hex_symbol u (get_or G j 0 % 16)) =
+      λ j small.
+        let e = got j small in
+        let d : (i : ℕ) → get_or known.split_at.result.1.now i 0 ≡ get_or t (s + 2 * k + i) 0 =
+          λ i. ap (λ r. get_or r i 0) known.split_at.ensures.rest ∙ get_or-drop (s + 2 * k) t i 0 in
+          ( sym (d (2 * j)) ∙ e.0
+          , ap (λ i. get_or t i 0) (the (s + 2 * k + 2 * j + 1 ≡ s + 2 * k + (2 * j + 1)) omega) ∙ sym (d (2 * j + 1)) ∙ e.1 ) in
+    let fine : (i : ℕ) → get_or G i 0 < 256 = everywhere G 16 256 known.ranges-value-field-0.group-length omega known.ranges-value-field-0.group-lanes in
+    let step = hex-reads u V inv.2 t s n k known.vectors-test.is G known.ranges-value-field-0.group-length fine lanes 16 omega in
+    let whole : take 16 G ≡ G = take_of_length-le G {i = 16} (omega only known.ranges-value-field-0.group-length) in
+    ( omega (known.k.is, known.vectors-test.is), inv.1, inv.2
+    , known.extend_from_bytes.ensures.value ∙ ap (λ o. o ++ known.as_array.result.now) inv.3
+      ∙ ap (λ r. (known.args.out.old ++ bytes 4 true V t s n k) ++ r) known.as_array.ensures.value
+      ∙ append_assoc known.args.out.old (bytes 4 true V t s n k) G
+      ∙ ap (λ r. known.args.out.old ++ (bytes 4 true V t s n k ++ r)) (sym whole)
+      ∙ ap (λ r. known.args.out.old ++ r) (sym step)
+      ∙ ap (λ m. known.args.out.old ++ bytes 4 true V t s n m) (sym known.k.is) )
+
+pub impl-Encoding-part_hex-returns {𝓁} : impl-Encoding-part_hex-returns-goal {𝓁}
+impl-Encoding-part_hex-returns known =
+    elim known.after-match-hex_values.branch [
+      | inl w ↦ rw (known.end-out, w.out-is, w.k-is) (omega only w.vectors.invariant.0, w.vectors.invariant.3)
+      | inr w ↦ rw (known.end-out, w.out-is, w.k-is) (omega, sym (append-nil known.args.out.old))
+    ]
+
+pub impl-Encoding-write_hex-returns-then-len-lt16 {𝓁} : impl-Encoding-write_hex-returns-then-len-lt16-goal {𝓁}
+impl-Encoding-write_hex-returns-then-len-lt16 known = (omega, rw known.end-out (sym (append-nil known.args.out.old)))
+
+pub impl-Encoding-part_hex-returns-then-n-lt32 {𝓁} : impl-Encoding-part_hex-returns-then-n-lt32-goal {𝓁}
+impl-Encoding-part_hex-returns-then-n-lt32 known = (omega, rw known.end-out (sym (append-nil known.args.out.old)))
+
+pub impl-Encoding-write_vectors-returns-then-len-lt32 {𝓁} : impl-Encoding-write_vectors-returns-then-len-lt32-goal {𝓁}
+impl-Encoding-write_vectors-returns-then-len-lt32 known = (omega, rw known.end-out (sym (append-nil known.args.out.old)))
+
+-- Every one of 32 digits that the vector code read is a symbol whose value is below 16.
+pub hex-small : (u : Bool) (vals : List ℕ) → ((v : ℕ) → v < 16 → value vals (hex_symbol u v) ≡ v)
+    → (t G : List ℕ) (p : ℕ) → ((i : ℕ) → get_or G i 0 < 256)
+    → ((j : ℕ) → j < 16 → (get_or t (p + 2 * j) 0 ≡ hex_symbol u (get_or G j 0 / 16))
+        × (get_or t (p + 2 * j + 1) 0 ≡ hex_symbol u (get_or G j 0 % 16)))
+    → (i : ℕ) → i < 32 → value vals (get_or t (p + i) 0) < 16
+hex-small u vals reads t G p fine lanes i below =
+    let j = i / 2 in
+    let g = get_or G j 0 in
+    let hg : g < 256 = fine j in
+    let here = lanes j (omega only below) in
+    let cases : (i ≡ 2 * j) ⊎ (i ≡ 2 * j + 1) = omega in
+    elim cases [
+      | inl even ↦
+        rw (ap (λ m. get_or t (p + m) 0) even, here.0, reads (g / 16) (omega only (hg))) (omega only (hg))
+      | inr odd ↦
+        rw (ap (λ m. get_or t (p + m) 0) odd, the (p + (2 * j + 1) ≡ p + 2 * j + 1) omega, here.1, reads (g % 16) omega) omega
+    ]
+
+pub impl-Encoding-good_vectors-pairs-preserved {𝓁} : impl-Encoding-good_vectors-pairs-preserved-goal {𝓁}
+impl-Encoding-good_vectors-pairs-preserved known =
+    let inv = known.pairs.invariant in
+    let u = known.in-Some-hex_values.field-0 in
+    let t = known.args.t.now in
+    let s = known.args.s in
+    let j = known.pairs.j in
+    let S = known.args.self.now in
+    let G = known.in-Some-decode-2.field-0 in
+    let got = known.decode-_bytes.ensures.value G known.in-Some-decode-2.is in
+    let d : (i : ℕ) → get_or known.split_at-in-Some.result.1.now i 0 ≡ get_or t (s + j + i) 0 =
+      λ i. ap (λ r. get_or r i 0) known.split_at-in-Some.ensures.rest ∙ get_or-drop (s + j) t i 0 in
+    let lanes : (k : ℕ) → k < 16 → (get_or t (s + j + 2 * k) 0 ≡ hex_symbol u (get_or G k 0 / 16))
+        × (get_or t (s + j + 2 * k + 1) 0 ≡ hex_symbol u (get_or G k 0 % 16)) =
+      λ k small.
+        let e = got k small in
+          ( sym (d (2 * k)) ∙ e.0
+          , ap (λ i. get_or t i 0) (the (s + j + 2 * k + 1 ≡ s + j + (2 * k + 1)) omega) ∙ sym (d (2 * k + 1)) ∙ e.1 ) in
+    let fine : (i : ℕ) → get_or G i 0 < 256 =
+      everywhere G 16 256 known.ranges-_bytes._bytes-length omega known.ranges-_bytes._bytes-lanes in
+    let each : (i : ℕ) → i < 32 → value S.values (get_or t (s + j + i) 0) < 2 ^ S.bit =
+      λ i below. rw inv.2 (hex-small u S.values inv.3 t G (s + j) fine lanes i below) in
+    ( omega (known.j.is, known.pairs-test.is), inv.1, inv.2, inv.3
+    , ap (first_bad S.bit S.values t s) known.j.is ∙ good-steps S.bit S.values t s j inv.4 32 each )
