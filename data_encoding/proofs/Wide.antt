@@ -1,0 +1,538 @@
+-- Copyright 2026 The data-encoding-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The loops of one width. At `bit = 6` with the most significant bits first, a whole block of the definition is three
+-- bytes read as one number and four symbols of it, which is what `write6` writes.
+from RattleGenerated.Prelude use ThisTarget
+mod Wide ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], false, length, min, take, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.data_encoding.crate.needs use
+    impl-Encoding-write6-whole-init-goal, impl-Encoding-write6-whole-preserved-goal,
+    impl-Encoding-read6-whole-preserved-goal, impl-Encoding-write4-whole-preserved-goal,
+    impl-Encoding-write4-whole-init-goal, impl-Encoding-write5-whole-init-goal, impl-Encoding-write5-whole-preserved-goal,
+    impl-Encoding-part5-whole-init-goal, impl-Encoding-part5-whole-preserved-goal, impl-Encoding-read5-whole-preserved-goal, impl-Encoding-part6-whole-init-goal, impl-Encoding-part4-whole-init-goal,
+    impl-Encoding-part6-whole-preserved-goal, impl-Encoding-part4-whole-preserved-goal
+from Rattle.data_encoding.crate.proofs.Steps use got-any, take-gen
+from Rattle.data_encoding.specs use at, block_chars, bytes, nbytes, chars, dec, first_bad, gen, nsym, pad_blocks, symbol, value, xblock, yblock
+from RattleGenerated.Prelude use None, Ok, ltb
+from native.List use get_or
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, sym, ◌∙◌
+
+-- The number of a whole block of base 64: its three bytes, the first the most significant.
+pub xblock6 : (l : List ℕ) (k : ℕ) → xblock 6 true l k ≡ at l (3 * k) * 65536 + at l (3 * k + 1) * 256 + at l (3 * k + 2)
+xblock6 l k =
+    let a : at l (3 * k + 0) ≡ at l (3 * k) = ap (at l) (omega) in
+    omega (a)
+
+-- The characters of one more whole block of base 64: the four symbols of its number, the first the highest bits.
+pub chars6-step : (syms l : List ℕ) (k : ℕ) → 3 * k + 3 ≤ length l →
+    chars syms 6 true l (k + 1) ≡ chars syms 6 true l k ++
+      [ get_or syms (xblock 6 true l k / 2 ^ 18 % 64) 0, get_or syms (xblock 6 true l k / 2 ^ 12 % 64) 0
+      , get_or syms (xblock 6 true l k / 2 ^ 6 % 64) 0, get_or syms (xblock 6 true l k / 1 % 64) 0 ]
+chars6-step syms l k h =
+    let t : k + 1 ≡ suc k = omega in
+    let G : ℕ → ℕ = λ j. get_or syms (symbol 6 true l k j) 0 in
+    let mn : min (dec 6) (nsym 6 (length l) - dec 6 * k) ≡ 4 = grind (h) in
+    let tg : take (min (dec 6) (nsym 6 (length l) - dec 6 * k)) (gen G (dec 6)) ≡ gen G 4 =
+      rw mn (take-gen G 4 4 omega) in
+    ap (chars syms 6 true l) t ∙ ap (λ r. chars syms 6 true l k ++ r) tg
+
+-- Four symbols from `s` make no error.
+pub fb6 : (vals t : List ℕ) (s : ℕ)
+    → value vals (get_or t s 0) < 64 → value vals (get_or t (s + 1) 0) < 64
+    → value vals (get_or t (s + 2) 0) < 64 → value vals (get_or t (s + 3) 0) < 64
+    → first_bad 6 vals t s 4 ≡ None
+fb6 vals t s h0 h1 h2 h3 =
+    let z : get_or t (s + 0) 0 ≡ get_or t s 0 = ap (λ i. get_or t i 0) (omega) in
+    let l0 : ltb (value vals (get_or t (s + 0) 0)) 64 ≡ true = rw z (grind (h0)) in
+    let l1 : ltb (value vals (get_or t (s + 1) 0)) 64 ≡ true = grind (h1) in
+    let l2 : ltb (value vals (get_or t (s + 2) 0)) 64 ≡ true = grind (h2) in
+    let l3 : ltb (value vals (get_or t (s + 3) 0)) 64 ≡ true = grind (h3) in
+    rw (l0, l1, l2, l3) refl
+
+-- A whole block of padded base 64 that is all symbols is three bytes of its number, whatever `ctb` is.
+pub pad6-step : (ctb : Bool) (vals t w : List ℕ) (k : ℕ)
+    → pad_blocks 6 true ctb vals t k ≡ Ok w → first_bad 6 vals t (4 * k) 4 ≡ None
+    → pad_blocks 6 true ctb vals t (suc k)
+        ≡ Ok (w ++ [ yblock 6 true vals t (4 * k) 4 0 / 2 ^ 16 % 256, yblock 6 true vals t (4 * k) 4 0 / 2 ^ 8 % 256
+                   , yblock 6 true vals t (4 * k) 4 0 / 1 % 256 ])
+pad6-step true vals t w k hw hf = rw (hw, hf) refl
+pad6-step false vals t w k hw hf = rw (hw, hf) refl
+
+-- The number of a block of four symbols from `s`.
+pub yblock6 : (vals t : List ℕ) (s : ℕ) → yblock 6 true vals t s 4 0
+    ≡ value vals (get_or t s 0) * 262144 + value vals (get_or t (s + 1) 0) * 4096 + value vals (get_or t (s + 2) 0) * 64
+      + value vals (get_or t (s + 3) 0)
+yblock6 vals t s =
+    let z : value vals (get_or t (s + 0) 0) ≡ value vals (get_or t s 0) = ap (λ i. value vals (get_or t i 0)) (omega) in
+    omega (z)
+
+-- Hexadecimal: a block is one byte, written as two symbols.
+pub xblock4 : (l : List ℕ) (k : ℕ) → xblock 4 true l k ≡ at l k
+xblock4 l k =
+    let a : at l (1 * k + 0) ≡ at l k = ap (at l) (omega) in
+    omega (a)
+
+pub chars4-step : (syms l : List ℕ) (k : ℕ) → k + 1 ≤ length l →
+    chars syms 4 true l (k + 1) ≡ chars syms 4 true l k ++
+      [ get_or syms (xblock 4 true l k / 2 ^ 4 % 16) 0, get_or syms (xblock 4 true l k / 1 % 16) 0 ]
+chars4-step syms l k h =
+    let t : k + 1 ≡ suc k = omega in
+    let G : ℕ → ℕ = λ j. get_or syms (symbol 4 true l k j) 0 in
+    let mn : min (dec 4) (nsym 4 (length l) - dec 4 * k) ≡ 2 = grind (h) in
+    let tg : take (min (dec 4) (nsym 4 (length l) - dec 4 * k)) (gen G (dec 4)) ≡ gen G 2 =
+      rw mn (take-gen G 2 2 omega) in
+    ap (chars syms 4 true l) t ∙ ap (λ r. chars syms 4 true l k ++ r) tg
+
+-- Reading without padding: the bytes of one more whole block of base 64, and of hexadecimal.
+pub bytes6-step : (vals t : List ℕ) (s n k : ℕ) → 4 * k + 4 ≤ n →
+    bytes 6 true vals t s n (k + 1) ≡ bytes 6 true vals t s n k ++
+      [ yblock 6 true vals t s n k / 2 ^ 16 % 256, yblock 6 true vals t s n k / 2 ^ 8 % 256
+      , yblock 6 true vals t s n k / 1 % 256 ]
+bytes6-step vals t s n k h =
+    let e : k + 1 ≡ suc k = omega in
+    let F : ℕ → ℕ = λ i. yblock 6 true vals t s n k / 2 ^ (8 * (3 - 1 - i)) % 256 in
+    let mn : min 3 (nbytes 6 n - 3 * k) ≡ 3 = grind (h) in
+    let tg : take (min 3 (nbytes 6 n - 3 * k)) (gen F 3) ≡ gen F 3 = rw mn (take-gen F 3 3 omega) in
+    ap (bytes 6 true vals t s n) e ∙ ap (λ r. bytes 6 true vals t s n k ++ r) tg
+
+pub yblock6n : (vals t : List ℕ) (s n k : ℕ) → 4 * k + 4 ≤ n → yblock 6 true vals t s n k
+    ≡ value vals (get_or t (s + 4 * k) 0) * 262144 + value vals (get_or t (s + 4 * k + 1) 0) * 4096
+      + value vals (get_or t (s + 4 * k + 2) 0) * 64 + value vals (get_or t (s + 4 * k + 3) 0)
+yblock6n vals t s n k h =
+    let l0 : ltb (4 * k + 0) n ≡ true = grind (h) in
+    let l1 : ltb (4 * k + 1) n ≡ true = grind (h) in
+    let l2 : ltb (4 * k + 2) n ≡ true = grind (h) in
+    let l3 : ltb (4 * k + 3) n ≡ true = grind (h) in
+    let z0 : value vals (get_or t (s + (4 * k + 0)) 0) ≡ value vals (get_or t (s + 4 * k) 0) =
+      ap (λ i. value vals (get_or t i 0)) (omega) in
+    let z1 : value vals (get_or t (s + (4 * k + 1)) 0) ≡ value vals (get_or t (s + 4 * k + 1) 0) =
+      ap (λ i. value vals (get_or t i 0)) (omega) in
+    let z2 : value vals (get_or t (s + (4 * k + 2)) 0) ≡ value vals (get_or t (s + 4 * k + 2) 0) =
+      ap (λ i. value vals (get_or t i 0)) (omega) in
+    let z3 : value vals (get_or t (s + (4 * k + 3)) 0) ≡ value vals (get_or t (s + 4 * k + 3) 0) =
+      ap (λ i. value vals (get_or t i 0)) (omega) in
+    rw (l0, l1, l2, l3) (omega (z0, z1, z2, z3))
+
+pub bytes4-step : (vals t : List ℕ) (s n k : ℕ) → 2 * k + 2 ≤ n →
+    bytes 4 true vals t s n (k + 1) ≡ bytes 4 true vals t s n k ++ [ yblock 4 true vals t s n k / 1 % 256 ]
+bytes4-step vals t s n k h =
+    let e : k + 1 ≡ suc k = omega in
+    let F : ℕ → ℕ = λ i. yblock 4 true vals t s n k / 2 ^ (8 * (1 - 1 - i)) % 256 in
+    let mn : min 1 (nbytes 4 n - 1 * k) ≡ 1 = grind (h) in
+    let tg : take (min 1 (nbytes 4 n - 1 * k)) (gen F 1) ≡ gen F 1 = rw mn (take-gen F 1 1 omega) in
+    ap (bytes 4 true vals t s n) e ∙ ap (λ r. bytes 4 true vals t s n k ++ r) tg
+
+pub yblock4n : (vals t : List ℕ) (s n k : ℕ) → 2 * k + 2 ≤ n → yblock 4 true vals t s n k
+    ≡ value vals (get_or t (s + 2 * k) 0) * 16 + value vals (get_or t (s + 2 * k + 1) 0)
+yblock4n vals t s n k h =
+    let l0 : ltb (2 * k + 0) n ≡ true = grind (h) in
+    let l1 : ltb (2 * k + 1) n ≡ true = grind (h) in
+    let z0 : value vals (get_or t (s + (2 * k + 0)) 0) ≡ value vals (get_or t (s + 2 * k) 0) =
+      ap (λ i. value vals (get_or t i 0)) (omega) in
+    let z1 : value vals (get_or t (s + (2 * k + 1)) 0) ≡ value vals (get_or t (s + 2 * k + 1) 0) =
+      ap (λ i. value vals (get_or t i 0)) (omega) in
+    rw (l0, l1) (omega (z0, z1))
+
+-- Base 32: a block is five bytes, written as eight symbols.
+pub xblock5 : (l : List ℕ) (k : ℕ) → xblock 5 true l k ≡ at l (5 * k) * 4294967296 + at l (5 * k + 1) * 16777216 + at l (5 * k + 2) * 65536 + at l (5 * k + 3) * 256 + at l (5 * k + 4)
+xblock5 l k =
+    let a : at l (5 * k + 0) ≡ at l (5 * k) = ap (at l) (omega) in
+    omega (a)
+
+pub chars5-step : (syms l : List ℕ) (k : ℕ) → 5 * k + 5 ≤ length l →
+    chars syms 5 true l (k + 1) ≡ chars syms 5 true l k ++
+      [ get_or syms (xblock 5 true l k / 2 ^ 35 % 32) 0,
+        get_or syms (xblock 5 true l k / 2 ^ 30 % 32) 0,
+        get_or syms (xblock 5 true l k / 2 ^ 25 % 32) 0,
+        get_or syms (xblock 5 true l k / 2 ^ 20 % 32) 0,
+        get_or syms (xblock 5 true l k / 2 ^ 15 % 32) 0,
+        get_or syms (xblock 5 true l k / 2 ^ 10 % 32) 0,
+        get_or syms (xblock 5 true l k / 2 ^ 5 % 32) 0,
+        get_or syms (xblock 5 true l k / 1 % 32) 0 ]
+chars5-step syms l k h =
+    let t : k + 1 ≡ suc k = omega in
+    let G : ℕ → ℕ = λ j. get_or syms (symbol 5 true l k j) 0 in
+    let mn : min (dec 5) (nsym 5 (length l) - dec 5 * k) ≡ 8 = grind (h) in
+    let tg : take (min (dec 5) (nsym 5 (length l) - dec 5 * k)) (gen G (dec 5)) ≡ gen G 8 =
+      rw mn (take-gen G 8 8 omega) in
+    ap (chars syms 5 true l) t ∙ ap (λ r. chars syms 5 true l k ++ r) tg
+
+pub bytes5-step : (vals t : List ℕ) (s n k : ℕ) → 8 * k + 8 ≤ n →
+    bytes 5 true vals t s n (k + 1) ≡ bytes 5 true vals t s n k ++ [ yblock 5 true vals t s n k / 2 ^ 32 % 256, yblock 5 true vals t s n k / 2 ^ 24 % 256, yblock 5 true vals t s n k / 2 ^ 16 % 256, yblock 5 true vals t s n k / 2 ^ 8 % 256, yblock 5 true vals t s n k / 1 % 256 ]
+bytes5-step vals t s n k h =
+    let e : k + 1 ≡ suc k = omega in
+    let F : ℕ → ℕ = λ i. yblock 5 true vals t s n k / 2 ^ (8 * (5 - 1 - i)) % 256 in
+    let mn : min 5 (nbytes 5 n - 5 * k) ≡ 5 = grind (h) in
+    let tg : take (min 5 (nbytes 5 n - 5 * k)) (gen F 5) ≡ gen F 5 = rw mn (take-gen F 5 5 omega) in
+    ap (bytes 5 true vals t s n) e ∙ ap (λ r. bytes 5 true vals t s n k ++ r) tg
+
+pub yblock5n : (vals t : List ℕ) (s n k : ℕ) → 8 * k + 8 ≤ n → yblock 5 true vals t s n k
+    ≡ value vals (get_or t (s + 8 * k) 0) * 34359738368 + value vals (get_or t (s + 8 * k + 1) 0) * 1073741824 + value vals (get_or t (s + 8 * k + 2) 0) * 33554432 + value vals (get_or t (s + 8 * k + 3) 0) * 1048576 + value vals (get_or t (s + 8 * k + 4) 0) * 32768 + value vals (get_or t (s + 8 * k + 5) 0) * 1024 + value vals (get_or t (s + 8 * k + 6) 0) * 32 + value vals (get_or t (s + 8 * k + 7) 0)
+yblock5n vals t s n k h =
+    let l0 : ltb (8 * k + 0) n ≡ true = grind (h) in
+    let l1 : ltb (8 * k + 1) n ≡ true = grind (h) in
+    let l2 : ltb (8 * k + 2) n ≡ true = grind (h) in
+    let l3 : ltb (8 * k + 3) n ≡ true = grind (h) in
+    let l4 : ltb (8 * k + 4) n ≡ true = grind (h) in
+    let l5 : ltb (8 * k + 5) n ≡ true = grind (h) in
+    let l6 : ltb (8 * k + 6) n ≡ true = grind (h) in
+    let l7 : ltb (8 * k + 7) n ≡ true = grind (h) in
+    let z0 : value vals (get_or t (s + (8 * k + 0)) 0) ≡ value vals (get_or t (s + 8 * k) 0) =
+      ap (λ i. value vals (get_or t i 0)) (omega) in
+    let z1 : value vals (get_or t (s + (8 * k + 1)) 0) ≡ value vals (get_or t (s + 8 * k + 1) 0) =
+      ap (λ i. value vals (get_or t i 0)) (omega) in
+    let z2 : value vals (get_or t (s + (8 * k + 2)) 0) ≡ value vals (get_or t (s + 8 * k + 2) 0) =
+      ap (λ i. value vals (get_or t i 0)) (omega) in
+    let z3 : value vals (get_or t (s + (8 * k + 3)) 0) ≡ value vals (get_or t (s + 8 * k + 3) 0) =
+      ap (λ i. value vals (get_or t i 0)) (omega) in
+    let z4 : value vals (get_or t (s + (8 * k + 4)) 0) ≡ value vals (get_or t (s + 8 * k + 4) 0) =
+      ap (λ i. value vals (get_or t i 0)) (omega) in
+    let z5 : value vals (get_or t (s + (8 * k + 5)) 0) ≡ value vals (get_or t (s + 8 * k + 5) 0) =
+      ap (λ i. value vals (get_or t i 0)) (omega) in
+    let z6 : value vals (get_or t (s + (8 * k + 6)) 0) ≡ value vals (get_or t (s + 8 * k + 6) 0) =
+      ap (λ i. value vals (get_or t i 0)) (omega) in
+    let z7 : value vals (get_or t (s + (8 * k + 7)) 0) ≡ value vals (get_or t (s + 8 * k + 7) 0) =
+      ap (λ i. value vals (get_or t i 0)) (omega) in
+    rw (l0, l1, l2, l3, l4, l5, l6, l7) (omega (z0, z1, z2, z3, z4, z5, z6, z7))
+
+-- Padded base 32: eight symbols make no error, and a block of them is five bytes of its number.
+pub fb5 : (vals t : List ℕ) (s : ℕ)
+    → value vals (get_or t (s) 0) < 32
+    → value vals (get_or t (s + 1) 0) < 32
+    → value vals (get_or t (s + 2) 0) < 32
+    → value vals (get_or t (s + 3) 0) < 32
+    → value vals (get_or t (s + 4) 0) < 32
+    → value vals (get_or t (s + 5) 0) < 32
+    → value vals (get_or t (s + 6) 0) < 32
+    → value vals (get_or t (s + 7) 0) < 32
+    → first_bad 5 vals t s 8 ≡ None
+fb5 vals t s h0 h1 h2 h3 h4 h5 h6 h7 =
+    let z : get_or t (s + 0) 0 ≡ get_or t s 0 = ap (λ i. get_or t i 0) (omega) in
+    let l0 : ltb (value vals (get_or t (s + 0) 0)) 32 ≡ true = rw z (grind (h0)) in
+    let l1 : ltb (value vals (get_or t (s + 1) 0)) 32 ≡ true = grind (h1) in
+    let l2 : ltb (value vals (get_or t (s + 2) 0)) 32 ≡ true = grind (h2) in
+    let l3 : ltb (value vals (get_or t (s + 3) 0)) 32 ≡ true = grind (h3) in
+    let l4 : ltb (value vals (get_or t (s + 4) 0)) 32 ≡ true = grind (h4) in
+    let l5 : ltb (value vals (get_or t (s + 5) 0)) 32 ≡ true = grind (h5) in
+    let l6 : ltb (value vals (get_or t (s + 6) 0)) 32 ≡ true = grind (h6) in
+    let l7 : ltb (value vals (get_or t (s + 7) 0)) 32 ≡ true = grind (h7) in
+    rw (l0, l1, l2, l3, l4, l5, l6, l7) refl
+
+pub pad5-step : (ctb : Bool) (vals t w : List ℕ) (k : ℕ)
+    → pad_blocks 5 true ctb vals t k ≡ Ok w → first_bad 5 vals t (8 * k) 8 ≡ None
+    → pad_blocks 5 true ctb vals t (suc k) ≡ Ok (w ++ [ yblock 5 true vals t (8 * k) 8 0 / 2 ^ 32 % 256, yblock 5 true vals t (8 * k) 8 0 / 2 ^ 24 % 256, yblock 5 true vals t (8 * k) 8 0 / 2 ^ 16 % 256, yblock 5 true vals t (8 * k) 8 0 / 2 ^ 8 % 256, yblock 5 true vals t (8 * k) 8 0 / 1 % 256 ])
+pad5-step true vals t w k hw hf = rw (hw, hf) refl
+pad5-step false vals t w k hw hf = rw (hw, hf) refl
+
+pub yblock5 : (vals t : List ℕ) (s : ℕ) → yblock 5 true vals t s 8 0
+    ≡ value vals (get_or t (s) 0) * 34359738368 + value vals (get_or t (s + 1) 0) * 1073741824 + value vals (get_or t (s + 2) 0) * 33554432 + value vals (get_or t (s + 3) 0) * 1048576 + value vals (get_or t (s + 4) 0) * 32768 + value vals (get_or t (s + 5) 0) * 1024 + value vals (get_or t (s + 6) 0) * 32 + value vals (get_or t (s + 7) 0)
+yblock5 vals t s =
+    let z : value vals (get_or t (s + 0) 0) ≡ value vals (get_or t s 0) = ap (λ i. value vals (get_or t i 0)) (omega) in
+    omega (z)
+
+pub impl-Encoding-write6-whole-init {𝓁} : impl-Encoding-write6-whole-init-goal {𝓁}
+impl-Encoding-write6-whole-init known =
+    ( omega, grind (known.full.is, known.len.ensures.value), known.requires.0, known.requires.1
+    , sym (append-nil known.args.out.old) )
+
+pub impl-Encoding-write6-whole-preserved {𝓁} : impl-Encoding-write6-whole-preserved-goal {𝓁}
+impl-Encoding-write6-whole-preserved known =
+    let inv = known.whole.invariant in
+    let k = known.whole.k in
+    let S = known.args.self.now in
+    let l = known.args.input.now in
+    let h : 3 * k + 3 ≤ length l = omega (known.whole-test.is, inv.1) in
+    let ea : known.element-input.value ≡ at l (3 * k) =
+      got-any {l = l} 0 known.element-input.is ∙ ap (λ i. get_or l i 0) known.i.is in
+    let eb : known.element-input-2.value ≡ at l (3 * k + 1) =
+      got-any {l = l} 0 known.element-input-2.is ∙ ap (λ i. get_or l (i + 1) 0) known.i.is in
+    let ec : known.element-input-3.value ≡ at l (3 * k + 2) =
+      got-any {l = l} 0 known.element-input-3.is ∙ ap (λ i. get_or l (i + 2) 0) known.i.is in
+    let ex : known.x.result ≡ xblock 6 true l k = omega (known.x.is, ea, eb, ec, xblock6 l k) in
+    let d1 : xblock 6 true l k / 1 ≡ xblock 6 true l k = omega in
+    let e1 : known.element-self-symbols.value ≡ get_or S.symbols (xblock 6 true l k / 2 ^ 18 % 64) 0 =
+      got-any {l = S.symbols} 0 known.element-self-symbols.is ∙ ap (λ v. get_or S.symbols (v / 2 ^ 18 % 64) 0) ex in
+    let e2 : known.element-self-symbols-2.value ≡ get_or S.symbols (xblock 6 true l k / 2 ^ 12 % 64) 0 =
+      got-any {l = S.symbols} 0 known.element-self-symbols-2.is ∙ ap (λ v. get_or S.symbols (v / 2 ^ 12 % 64) 0) ex in
+    let e3 : known.element-self-symbols-3.value ≡ get_or S.symbols (xblock 6 true l k / 2 ^ 6 % 64) 0 =
+      got-any {l = S.symbols} 0 known.element-self-symbols-3.is ∙ ap (λ v. get_or S.symbols (v / 2 ^ 6 % 64) 0) ex in
+    let e4 : known.element-self-symbols-4.value ≡ get_or S.symbols (xblock 6 true l k / 1 % 64) 0 =
+      got-any {l = S.symbols} 0 known.element-self-symbols-4.is ∙ ap (λ v. get_or S.symbols (v % 64) 0) (ex ∙ sym d1) in
+    ( omega (known.k.is, known.whole-test.is), inv.1, inv.2, inv.3
+    , rw (known.push-4.ensures.value, known.push-3.ensures.value, known.push-2.ensures.value,
+          known.push.ensures.value, inv.4, e1, e2, e3, e4, known.k.is, chars6-step S.symbols l k h)
+        (simp (append_assoc)) )
+
+pub impl-Encoding-read6-whole-preserved {𝓁} : impl-Encoding-read6-whole-preserved-goal {𝓁}
+impl-Encoding-read6-whole-preserved known =
+    let inv = known.whole.invariant in
+    let k = known.whole.k in
+    let S = known.args.self.now in
+    let t = known.args.t.now in
+    let ca : known.element-t.value ≡ get_or t (4 * k) 0 =
+      got-any {l = t} 0 known.element-t.is ∙ ap (λ i. get_or t i 0) known.i.is in
+    let cb : known.element-t-2.value ≡ get_or t (4 * k + 1) 0 =
+      got-any {l = t} 0 known.element-t-2.is ∙ ap (λ i. get_or t (i + 1) 0) known.i.is in
+    let cc : known.element-t-3.value ≡ get_or t (4 * k + 2) 0 =
+      got-any {l = t} 0 known.element-t-3.is ∙ ap (λ i. get_or t (i + 2) 0) known.i.is in
+    let cd : known.element-t-4.value ≡ get_or t (4 * k + 3) 0 =
+      got-any {l = t} 0 known.element-t-4.is ∙ ap (λ i. get_or t (i + 3) 0) known.i.is in
+    let va : known.a.result ≡ value S.values (get_or t (4 * k) 0) =
+      known.a.is ∙ got-any {l = S.values} 128 known.element-self-values.is ∙ ap (λ c. get_or S.values c 128) ca in
+    let vb : known.b.result ≡ value S.values (get_or t (4 * k + 1) 0) =
+      known.b.is ∙ got-any {l = S.values} 128 known.element-self-values-2.is ∙ ap (λ c. get_or S.values c 128) cb in
+    let vc : known.c.result ≡ value S.values (get_or t (4 * k + 2) 0) =
+      known.c.is ∙ got-any {l = S.values} 128 known.element-self-values-3.is ∙ ap (λ c. get_or S.values c 128) cc in
+    let vd : known.d.result ≡ value S.values (get_or t (4 * k + 3) 0) =
+      known.d.is ∙ got-any {l = S.values} 128 known.element-self-values-4.is ∙ ap (λ c. get_or S.values c 128) cd in
+    let hf : first_bad 6 S.values t (4 * k) 4 ≡ None =
+      fb6 S.values t (4 * k) (omega (known.if-a-ge64.is, va)) (omega (known.if-b-ge64.is, vb))
+        (omega (known.if-c-ge64.is, vc)) (omega (known.if-d-ge64.is, vd)) in
+    let Y = yblock 6 true S.values t (4 * k) 4 0 in
+    let ey : known.y.result ≡ Y = omega (known.y.is, va, vb, vc, vd, yblock6 S.values t (4 * k)) in
+    let d1 : Y / 1 ≡ Y = omega in
+    let tk : known.k.result ≡ suc k = omega (known.k.is) in
+    ( omega (known.k.is, known.whole-test.is), inv.1, inv.2, inv.3
+    , rw (tk, pad6-step S.ctb S.values t known.whole.out k inv.4 hf, known.push-3.ensures.value,
+          known.push-2.ensures.value, known.push.ensures.value, ey, d1)
+        (simp (append_assoc)) )
+
+pub impl-Encoding-write4-whole-preserved {𝓁} : impl-Encoding-write4-whole-preserved-goal {𝓁}
+impl-Encoding-write4-whole-preserved known =
+    let inv = known.whole.invariant in
+    let k = known.whole.k in
+    let S = known.args.self.now in
+    let l = known.args.input.now in
+    let h : k + 1 ≤ length l = omega (known.whole-test.is, inv.1) in
+    let ex : known.x.result ≡ xblock 4 true l k =
+      known.x.is ∙ got-any {l = l} 0 known.element-input.is ∙ sym (xblock4 l k) in
+    let d1 : xblock 4 true l k / 1 ≡ xblock 4 true l k = omega in
+    let e1 : known.element-self-symbols.value ≡ get_or S.symbols (xblock 4 true l k / 2 ^ 4 % 16) 0 =
+      got-any {l = S.symbols} 0 known.element-self-symbols.is ∙ ap (λ v. get_or S.symbols (v / 2 ^ 4 % 16) 0) ex in
+    let e2 : known.element-self-symbols-2.value ≡ get_or S.symbols (xblock 4 true l k / 1 % 16) 0 =
+      got-any {l = S.symbols} 0 known.element-self-symbols-2.is ∙ ap (λ v. get_or S.symbols (v % 16) 0) (ex ∙ sym d1) in
+    ( omega (known.k.is, known.whole-test.is), inv.1, inv.2, inv.3
+    , rw (known.push-2.ensures.value, known.push.ensures.value, inv.4, e1, e2, known.k.is, chars4-step S.symbols l k h)
+        (simp (append_assoc)) )
+
+pub impl-Encoding-part6-whole-preserved {𝓁} : impl-Encoding-part6-whole-preserved-goal {𝓁}
+impl-Encoding-part6-whole-preserved known =
+    let inv = known.whole.invariant in
+    let k = known.whole.k in
+    let S = known.args.self.now in
+    let t = known.args.t.now in
+    let s = known.args.s in
+    let n = known.args.n in
+    let h : 4 * k + 4 ≤ n = omega (known.whole-test.is, inv.1) in
+    let ca : known.element-t.value ≡ get_or t (s + 4 * k) 0 =
+      got-any {l = t} 0 known.element-t.is ∙ ap (λ i. get_or t i 0) known.i.is in
+    let cb : known.element-t-2.value ≡ get_or t (s + 4 * k + 1) 0 =
+      got-any {l = t} 0 known.element-t-2.is ∙ ap (λ i. get_or t (i + 1) 0) known.i.is in
+    let cc : known.element-t-3.value ≡ get_or t (s + 4 * k + 2) 0 =
+      got-any {l = t} 0 known.element-t-3.is ∙ ap (λ i. get_or t (i + 2) 0) known.i.is in
+    let cd : known.element-t-4.value ≡ get_or t (s + 4 * k + 3) 0 =
+      got-any {l = t} 0 known.element-t-4.is ∙ ap (λ i. get_or t (i + 3) 0) known.i.is in
+    let va : known.a.result ≡ value S.values (get_or t (s + 4 * k) 0) =
+      known.a.is ∙ got-any {l = S.values} 128 known.element-self-values.is ∙ ap (λ c. get_or S.values c 128) ca in
+    let vb : known.b.result ≡ value S.values (get_or t (s + 4 * k + 1) 0) =
+      known.b.is ∙ got-any {l = S.values} 128 known.element-self-values-2.is ∙ ap (λ c. get_or S.values c 128) cb in
+    let vc : known.c.result ≡ value S.values (get_or t (s + 4 * k + 2) 0) =
+      known.c.is ∙ got-any {l = S.values} 128 known.element-self-values-3.is ∙ ap (λ c. get_or S.values c 128) cc in
+    let vd : known.d.result ≡ value S.values (get_or t (s + 4 * k + 3) 0) =
+      known.d.is ∙ got-any {l = S.values} 128 known.element-self-values-4.is ∙ ap (λ c. get_or S.values c 128) cd in
+    let Y = yblock 6 true S.values t s n k in
+    let ey : known.y.result ≡ Y = omega (known.y.is, va, vb, vc, vd, yblock6n S.values t s n k h) in
+    let d1 : Y / 1 ≡ Y = omega in
+    ( omega (known.k.is, known.whole-test.is), inv.1, inv.2, inv.3, inv.4
+    , rw (known.push-3.ensures.value, known.push-2.ensures.value, known.push.ensures.value, inv.5, ey,
+          known.k.is, bytes6-step S.values t s n k h, d1)
+        (simp (append_assoc)) )
+
+pub impl-Encoding-part4-whole-preserved {𝓁} : impl-Encoding-part4-whole-preserved-goal {𝓁}
+impl-Encoding-part4-whole-preserved known =
+    let inv = known.whole.invariant in
+    let k = known.whole.k in
+    let S = known.args.self.now in
+    let t = known.args.t.now in
+    let s = known.args.s in
+    let n = known.args.n in
+    let h : 2 * k + 2 ≤ n = omega (known.whole-test.is, inv.1) in
+    let ca : known.element-t.value ≡ get_or t (s + 2 * k) 0 =
+      got-any {l = t} 0 known.element-t.is ∙ ap (λ i. get_or t i 0) known.i.is in
+    let cb : known.element-t-2.value ≡ get_or t (s + 2 * k + 1) 0 =
+      got-any {l = t} 0 known.element-t-2.is ∙ ap (λ i. get_or t (i + 1) 0) known.i.is in
+    let va : known.a.result ≡ value S.values (get_or t (s + 2 * k) 0) =
+      known.a.is ∙ got-any {l = S.values} 128 known.element-self-values.is ∙ ap (λ c. get_or S.values c 128) ca in
+    let vb : known.b.result ≡ value S.values (get_or t (s + 2 * k + 1) 0) =
+      known.b.is ∙ got-any {l = S.values} 128 known.element-self-values-2.is ∙ ap (λ c. get_or S.values c 128) cb in
+    let Y = yblock 4 true S.values t s n k in
+    let ey : known.y.result ≡ Y = omega (known.y.is, va, vb, yblock4n S.values t s n k h) in
+    let d1 : Y / 1 ≡ Y = omega in
+    ( omega (known.k.is, known.whole-test.is), inv.1, inv.2, inv.3, inv.4
+    , rw (known.push.ensures.value, inv.5, ey, known.k.is, bytes4-step S.values t s n k h, d1)
+        (simp (append_assoc)) )
+
+pub impl-Encoding-write4-whole-init {𝓁} : impl-Encoding-write4-whole-init-goal {𝓁}
+impl-Encoding-write4-whole-init known =
+    ( omega, known.len-full.ensures.value, known.requires.0, known.requires.1, sym (append-nil known.args.out.old) )
+
+pub impl-Encoding-part6-whole-init {𝓁} : impl-Encoding-part6-whole-init-goal {𝓁}
+impl-Encoding-part6-whole-init known =
+    ( omega, known.full.is, known.requires.0, known.requires.1, known.requires.2
+    , sym (append-nil known.args.out.old) )
+
+pub impl-Encoding-part4-whole-init {𝓁} : impl-Encoding-part4-whole-init-goal {𝓁}
+impl-Encoding-part4-whole-init known =
+    ( omega, known.full.is, known.requires.0, known.requires.1, known.requires.2
+    , sym (append-nil known.args.out.old) )
+
+pub impl-Encoding-write5-whole-init {𝓁} : impl-Encoding-write5-whole-init-goal {𝓁}
+impl-Encoding-write5-whole-init known =
+    ( omega, grind (known.full.is, known.len.ensures.value), known.requires.0, known.requires.1
+    , sym (append-nil known.args.out.old) )
+
+pub impl-Encoding-part5-whole-init {𝓁} : impl-Encoding-part5-whole-init-goal {𝓁}
+impl-Encoding-part5-whole-init known =
+    ( omega, known.full.is, known.requires.0, known.requires.1, known.requires.2
+    , sym (append-nil known.args.out.old) )
+
+pub impl-Encoding-write5-whole-preserved {𝓁} : impl-Encoding-write5-whole-preserved-goal {𝓁}
+impl-Encoding-write5-whole-preserved known =
+    let inv = known.whole.invariant in
+    let k = known.whole.k in
+    let S = known.args.self.now in
+    let l = known.args.input.now in
+    let h : 5 * k + 5 ≤ length l = omega (known.whole-test.is, inv.1) in
+    let c0 : known.element-input.value ≡ at l (5 * k) =
+      got-any {l = l} 0 known.element-input.is ∙ ap (λ i. get_or l (i) 0) known.i.is in
+    let c1 : known.element-input-2.value ≡ at l (5 * k + 1) =
+      got-any {l = l} 0 known.element-input-2.is ∙ ap (λ i. get_or l (i + 1) 0) known.i.is in
+    let c2 : known.element-input-3.value ≡ at l (5 * k + 2) =
+      got-any {l = l} 0 known.element-input-3.is ∙ ap (λ i. get_or l (i + 2) 0) known.i.is in
+    let c3 : known.element-input-4.value ≡ at l (5 * k + 3) =
+      got-any {l = l} 0 known.element-input-4.is ∙ ap (λ i. get_or l (i + 3) 0) known.i.is in
+    let c4 : known.element-input-5.value ≡ at l (5 * k + 4) =
+      got-any {l = l} 0 known.element-input-5.is ∙ ap (λ i. get_or l (i + 4) 0) known.i.is in
+    let ex : known.x.result ≡ xblock 5 true l k = omega (known.x.is, c0, c1, c2, c3, c4, xblock5 l k) in
+    let d1 : xblock 5 true l k / 1 ≡ xblock 5 true l k = omega in
+    let e0 : known.element-self-symbols.value ≡ get_or S.symbols (xblock 5 true l k / 2 ^ 35 % 32) 0 =
+      got-any {l = S.symbols} 0 known.element-self-symbols.is ∙ ap (λ v. get_or S.symbols (v / 2 ^ 35 % 32) 0) ex in
+    let e1 : known.element-self-symbols-2.value ≡ get_or S.symbols (xblock 5 true l k / 2 ^ 30 % 32) 0 =
+      got-any {l = S.symbols} 0 known.element-self-symbols-2.is ∙ ap (λ v. get_or S.symbols (v / 2 ^ 30 % 32) 0) ex in
+    let e2 : known.element-self-symbols-3.value ≡ get_or S.symbols (xblock 5 true l k / 2 ^ 25 % 32) 0 =
+      got-any {l = S.symbols} 0 known.element-self-symbols-3.is ∙ ap (λ v. get_or S.symbols (v / 2 ^ 25 % 32) 0) ex in
+    let e3 : known.element-self-symbols-4.value ≡ get_or S.symbols (xblock 5 true l k / 2 ^ 20 % 32) 0 =
+      got-any {l = S.symbols} 0 known.element-self-symbols-4.is ∙ ap (λ v. get_or S.symbols (v / 2 ^ 20 % 32) 0) ex in
+    let e4 : known.element-self-symbols-5.value ≡ get_or S.symbols (xblock 5 true l k / 2 ^ 15 % 32) 0 =
+      got-any {l = S.symbols} 0 known.element-self-symbols-5.is ∙ ap (λ v. get_or S.symbols (v / 2 ^ 15 % 32) 0) ex in
+    let e5 : known.element-self-symbols-6.value ≡ get_or S.symbols (xblock 5 true l k / 2 ^ 10 % 32) 0 =
+      got-any {l = S.symbols} 0 known.element-self-symbols-6.is ∙ ap (λ v. get_or S.symbols (v / 2 ^ 10 % 32) 0) ex in
+    let e6 : known.element-self-symbols-7.value ≡ get_or S.symbols (xblock 5 true l k / 2 ^ 5 % 32) 0 =
+      got-any {l = S.symbols} 0 known.element-self-symbols-7.is ∙ ap (λ v. get_or S.symbols (v / 2 ^ 5 % 32) 0) ex in
+    let e7 : known.element-self-symbols-8.value ≡ get_or S.symbols (xblock 5 true l k / 1 % 32) 0 =
+      got-any {l = S.symbols} 0 known.element-self-symbols-8.is ∙ ap (λ v. get_or S.symbols (v % 32) 0) (ex ∙ sym d1) in
+    ( omega (known.k.is, known.whole-test.is), inv.1, inv.2, inv.3
+    , rw (known.push-8.ensures.value, known.push-7.ensures.value, known.push-6.ensures.value, known.push-5.ensures.value, known.push-4.ensures.value, known.push-3.ensures.value, known.push-2.ensures.value, known.push.ensures.value, inv.4,
+          e0, e1, e2, e3, e4, e5, e6, e7, known.k.is, chars5-step S.symbols l k h)
+        (simp (append_assoc)) )
+
+pub impl-Encoding-part5-whole-preserved {𝓁} : impl-Encoding-part5-whole-preserved-goal {𝓁}
+impl-Encoding-part5-whole-preserved known =
+    let inv = known.whole.invariant in
+    let k = known.whole.k in
+    let S = known.args.self.now in
+    let t = known.args.t.now in
+    let s = known.args.s in
+    let n = known.args.n in
+    let h : 8 * k + 8 ≤ n = omega (known.whole-test.is, inv.1) in
+    let c0 : known.element-t.value ≡ get_or t (s + 8 * k) 0 =
+      got-any {l = t} 0 known.element-t.is ∙ ap (λ i. get_or t (i) 0) known.i.is in
+    let c1 : known.element-t-2.value ≡ get_or t (s + 8 * k + 1) 0 =
+      got-any {l = t} 0 known.element-t-2.is ∙ ap (λ i. get_or t (i + 1) 0) known.i.is in
+    let c2 : known.element-t-3.value ≡ get_or t (s + 8 * k + 2) 0 =
+      got-any {l = t} 0 known.element-t-3.is ∙ ap (λ i. get_or t (i + 2) 0) known.i.is in
+    let c3 : known.element-t-4.value ≡ get_or t (s + 8 * k + 3) 0 =
+      got-any {l = t} 0 known.element-t-4.is ∙ ap (λ i. get_or t (i + 3) 0) known.i.is in
+    let c4 : known.element-t-5.value ≡ get_or t (s + 8 * k + 4) 0 =
+      got-any {l = t} 0 known.element-t-5.is ∙ ap (λ i. get_or t (i + 4) 0) known.i.is in
+    let c5 : known.element-t-6.value ≡ get_or t (s + 8 * k + 5) 0 =
+      got-any {l = t} 0 known.element-t-6.is ∙ ap (λ i. get_or t (i + 5) 0) known.i.is in
+    let c6 : known.element-t-7.value ≡ get_or t (s + 8 * k + 6) 0 =
+      got-any {l = t} 0 known.element-t-7.is ∙ ap (λ i. get_or t (i + 6) 0) known.i.is in
+    let c7 : known.element-t-8.value ≡ get_or t (s + 8 * k + 7) 0 =
+      got-any {l = t} 0 known.element-t-8.is ∙ ap (λ i. get_or t (i + 7) 0) known.i.is in
+    let v0 : known.a.result ≡ value S.values (get_or t (s + 8 * k) 0) =
+      known.a.is ∙ got-any {l = S.values} 128 known.element-self-values.is ∙ ap (λ c. get_or S.values c 128) c0 in
+    let v1 : known.b.result ≡ value S.values (get_or t (s + 8 * k + 1) 0) =
+      known.b.is ∙ got-any {l = S.values} 128 known.element-self-values-2.is ∙ ap (λ c. get_or S.values c 128) c1 in
+    let v2 : known.c.result ≡ value S.values (get_or t (s + 8 * k + 2) 0) =
+      known.c.is ∙ got-any {l = S.values} 128 known.element-self-values-3.is ∙ ap (λ c. get_or S.values c 128) c2 in
+    let v3 : known.d.result ≡ value S.values (get_or t (s + 8 * k + 3) 0) =
+      known.d.is ∙ got-any {l = S.values} 128 known.element-self-values-4.is ∙ ap (λ c. get_or S.values c 128) c3 in
+    let v4 : known.e.result ≡ value S.values (get_or t (s + 8 * k + 4) 0) =
+      known.e.is ∙ got-any {l = S.values} 128 known.element-self-values-5.is ∙ ap (λ c. get_or S.values c 128) c4 in
+    let v5 : known.f.result ≡ value S.values (get_or t (s + 8 * k + 5) 0) =
+      known.f.is ∙ got-any {l = S.values} 128 known.element-self-values-6.is ∙ ap (λ c. get_or S.values c 128) c5 in
+    let v6 : known.g.result ≡ value S.values (get_or t (s + 8 * k + 6) 0) =
+      known.g.is ∙ got-any {l = S.values} 128 known.element-self-values-7.is ∙ ap (λ c. get_or S.values c 128) c6 in
+    let v7 : known.h.result ≡ value S.values (get_or t (s + 8 * k + 7) 0) =
+      known.h.is ∙ got-any {l = S.values} 128 known.element-self-values-8.is ∙ ap (λ c. get_or S.values c 128) c7 in
+    let Y = yblock 5 true S.values t s n k in
+    let ey : known.y.result ≡ Y = omega (known.y.is, v0, v1, v2, v3, v4, v5, v6, v7, yblock5n S.values t s n k h) in
+    let d1 : Y / 1 ≡ Y = omega in
+    ( omega (known.k.is, known.whole-test.is), inv.1, inv.2, inv.3, inv.4
+    , rw (known.push-5.ensures.value, known.push-4.ensures.value, known.push-3.ensures.value, known.push-2.ensures.value, known.push.ensures.value, inv.5, ey,
+          known.k.is, bytes5-step S.values t s n k h, d1)
+        (simp (append_assoc)) )
+
+pub impl-Encoding-read5-whole-preserved {𝓁} : impl-Encoding-read5-whole-preserved-goal {𝓁}
+impl-Encoding-read5-whole-preserved known =
+    let inv = known.whole.invariant in
+    let k = known.whole.k in
+    let S = known.args.self.now in
+    let t = known.args.t.now in
+    let c0 : known.element-t.value ≡ get_or t (8 * k) 0 =
+      got-any {l = t} 0 known.element-t.is ∙ ap (λ i. get_or t (i) 0) known.i.is in
+    let c1 : known.element-t-2.value ≡ get_or t (8 * k + 1) 0 =
+      got-any {l = t} 0 known.element-t-2.is ∙ ap (λ i. get_or t (i + 1) 0) known.i.is in
+    let c2 : known.element-t-3.value ≡ get_or t (8 * k + 2) 0 =
+      got-any {l = t} 0 known.element-t-3.is ∙ ap (λ i. get_or t (i + 2) 0) known.i.is in
+    let c3 : known.element-t-4.value ≡ get_or t (8 * k + 3) 0 =
+      got-any {l = t} 0 known.element-t-4.is ∙ ap (λ i. get_or t (i + 3) 0) known.i.is in
+    let c4 : known.element-t-5.value ≡ get_or t (8 * k + 4) 0 =
+      got-any {l = t} 0 known.element-t-5.is ∙ ap (λ i. get_or t (i + 4) 0) known.i.is in
+    let c5 : known.element-t-6.value ≡ get_or t (8 * k + 5) 0 =
+      got-any {l = t} 0 known.element-t-6.is ∙ ap (λ i. get_or t (i + 5) 0) known.i.is in
+    let c6 : known.element-t-7.value ≡ get_or t (8 * k + 6) 0 =
+      got-any {l = t} 0 known.element-t-7.is ∙ ap (λ i. get_or t (i + 6) 0) known.i.is in
+    let c7 : known.element-t-8.value ≡ get_or t (8 * k + 7) 0 =
+      got-any {l = t} 0 known.element-t-8.is ∙ ap (λ i. get_or t (i + 7) 0) known.i.is in
+    let v0 : known.a.result ≡ value S.values (get_or t (8 * k) 0) =
+      known.a.is ∙ got-any {l = S.values} 128 known.element-self-values.is ∙ ap (λ c. get_or S.values c 128) c0 in
+    let v1 : known.b.result ≡ value S.values (get_or t (8 * k + 1) 0) =
+      known.b.is ∙ got-any {l = S.values} 128 known.element-self-values-2.is ∙ ap (λ c. get_or S.values c 128) c1 in
+    let v2 : known.c.result ≡ value S.values (get_or t (8 * k + 2) 0) =
+      known.c.is ∙ got-any {l = S.values} 128 known.element-self-values-3.is ∙ ap (λ c. get_or S.values c 128) c2 in
+    let v3 : known.d.result ≡ value S.values (get_or t (8 * k + 3) 0) =
+      known.d.is ∙ got-any {l = S.values} 128 known.element-self-values-4.is ∙ ap (λ c. get_or S.values c 128) c3 in
+    let v4 : known.e.result ≡ value S.values (get_or t (8 * k + 4) 0) =
+      known.e.is ∙ got-any {l = S.values} 128 known.element-self-values-5.is ∙ ap (λ c. get_or S.values c 128) c4 in
+    let v5 : known.f.result ≡ value S.values (get_or t (8 * k + 5) 0) =
+      known.f.is ∙ got-any {l = S.values} 128 known.element-self-values-6.is ∙ ap (λ c. get_or S.values c 128) c5 in
+    let v6 : known.g.result ≡ value S.values (get_or t (8 * k + 6) 0) =
+      known.g.is ∙ got-any {l = S.values} 128 known.element-self-values-7.is ∙ ap (λ c. get_or S.values c 128) c6 in
+    let v7 : known.h.result ≡ value S.values (get_or t (8 * k + 7) 0) =
+      known.h.is ∙ got-any {l = S.values} 128 known.element-self-values-8.is ∙ ap (λ c. get_or S.values c 128) c7 in
+    let hf : first_bad 5 S.values t (8 * k) 8 ≡ None = fb5 S.values t (8 * k) (omega (known.if-a-ge32.is, v0)) (omega (known.if-b-ge32.is, v1)) (omega (known.if-c-ge32.is, v2)) (omega (known.if-d-ge32.is, v3)) (omega (known.if-e-ge32.is, v4)) (omega (known.if-f-ge32.is, v5)) (omega (known.if-g-ge32.is, v6)) (omega (known.if-h-ge32.is, v7)) in
+    let Y = yblock 5 true S.values t (8 * k) 8 0 in
+    let ey : known.y.result ≡ Y = omega (known.y.is, v0, v1, v2, v3, v4, v5, v6, v7, yblock5 S.values t (8 * k)) in
+    let d1 : Y / 1 ≡ Y = omega in
+    let tk : known.k.result ≡ suc k = omega (known.k.is) in
+    ( omega (known.k.is, known.whole-test.is), inv.1, inv.2, inv.3
+    , rw (tk, pad5-step S.ctb S.values t known.whole.out k inv.4 hf, known.push-5.ensures.value, known.push-4.ensures.value, known.push-3.ensures.value, known.push-2.ensures.value, known.push.ensures.value, ey, d1)
+        (simp (append_assoc)) )

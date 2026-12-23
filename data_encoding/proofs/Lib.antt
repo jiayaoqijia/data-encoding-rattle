@@ -6,6 +6,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Steps
+pub mod Wide
 
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_powers
 from native.List use elements, lengths
@@ -31,7 +32,7 @@ from RattleGenerated.Prelude use cond, ltb, ◌-◌, ◌++◌, [], ◌∷◌, �
 from Rattle.data_encoding.specs use canonical_from, first_bad, pads, value
 from Rattle.data_encoding.crate.proofs.Steps use pads-stop
 from Rattle.data_encoding.crate.proofs.Steps use first-lt, first-none, first-stays
-from Rattle.data_encoding.specs use bytes, decode_len, enc, is_some, nbytes, pad_block, pad_blocks, yblock
+from Rattle.data_encoding.specs use bytes, decode_len, enc, is_some, nbytes, ndblocks, pad_block, pad_blocks, yblock
 from Rattle.data_encoding.crate.proofs.Steps use decode-pad, not-none, pad-block-err, pad-block-part, pad-next-err, pad-stays, part-err
 from Rattle.data_encoding.specs use part
 from Rattle.data_encoding.types use DecodeKind
@@ -48,6 +49,13 @@ from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use List, ℕ, length, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌, inl, inr
 from native.List use get_or
 from std.Path use ap, refl, sym, subst, ◌∙◌
+
+pub from Rattle.data_encoding.crate.proofs.Wide use
+    impl-Encoding-write6-whole-init, impl-Encoding-write6-whole-preserved, impl-Encoding-read6-whole-preserved,
+    impl-Encoding-write4-whole-preserved, impl-Encoding-part6-whole-preserved, impl-Encoding-part4-whole-preserved,
+    impl-Encoding-write4-whole-init, impl-Encoding-part6-whole-init, impl-Encoding-part4-whole-init,
+    impl-Encoding-write5-whole-init, impl-Encoding-write5-whole-preserved, impl-Encoding-part5-whole-init,
+    impl-Encoding-part5-whole-preserved, impl-Encoding-read5-whole-preserved
 
 pub ruleset default_tactic = (auto, with_elements, with_powers, elements, lengths)
 
@@ -178,10 +186,10 @@ impl-Encoding-write-syms-preserved known =
     let k = known.blocks-2.k in
     let S = known.args.self.now in
     let input = known.args.input.now in
-    let sh : known.if-msb.s ≡ shift S.msb known.dec-d.result j =
-      elim known.if-msb.branch [
-        | inl w ↦ grind (w.if-msb.is, w.s-is, w.s.is)
-        | inr w ↦ grind (w.if-msb.is, w.s-is)
+    let sh : known.if-msb-2.s ≡ shift S.msb known.dec-d.result j =
+      elim known.if-msb-2.branch [
+        | inl w ↦ grind (w.if-msb-2.is, w.s-is, w.s.is)
+        | inr w ↦ grind (w.if-msb-2.is, w.s-is)
       ] in
     let ev : known.v.result ≡ symbol S.bit S.msb input k j = grind (known.v.is, sh, inv.9, inv.3, inv.4, inv.8) in
     let es : known.element-self-symbols.value ≡ get_or S.symbols (symbol S.bit S.msb input k j) 0 =
@@ -368,8 +376,51 @@ impl-Encoding-part-blocks-init known =
     let S = known.args.self.now in
     let none : first_bad S.bit S.values known.args.t.now known.args.s known.args.n ≡ None =
       sym known.first_bad.ensures.value ∙ known.in-None.is in
-    ( omega, known.enc-e.ensures.value, known.dec-d.ensures.value, refl, grind (known.total.is)
-    , grind (known.blocks.is, known.dec-d.ensures.value), none, grind (append-nil) )
+    let t = known.args.t.now in
+    let s = known.args.s in
+    let n = known.args.n in
+    let K = known.after-if-bit-eq6.k in
+    let O = known.after-if-bit-eq6.out in
+    let bl : known.blocks.result ≡ ndblocks S.bit n = grind (known.blocks.is, known.dec-d.ensures.value) in
+    let kb : K ≤ known.blocks.result =
+      elim known.after-if-bit-eq6.branch [
+        | inl w ↦
+            let b6 : known.blocks.result ≡ ndblocks 6 n = bl ∙ ap (λ b. ndblocks b n) w.if-bit-eq6.is in
+            omega (w.k-is, w.part6-k.ensures.value.0, b6)
+        | inr w ↦
+            elim w.after-if-bit-eq4.branch [
+              | inl v ↦
+                  let b4 : known.blocks.result ≡ ndblocks 4 n = bl ∙ ap (λ b. ndblocks b n) v.if-bit-eq4.is in
+                  omega (w.k-is, v.k-is, v.part4-k.ensures.value.0, b4)
+              | inr v ↦
+                  elim v.after-if-bit-eq5.branch [
+                    | inl u ↦
+                        let b5 : known.blocks.result ≡ ndblocks 5 n = bl ∙ ap (λ b. ndblocks b n) u.if-bit-eq5.is in
+                        omega (w.k-is, v.k-is, u.k-is, u.part5-k.ensures.value.0, b5)
+                    | inr u ↦ omega (w.k-is, v.k-is, u.k-is)
+                  ]
+            ]
+      ] in
+    let ob : O ≡ known.args.out.old ++ bytes S.bit S.msb S.values t s n K =
+      elim known.after-if-bit-eq6.branch [
+        | inl w ↦ rw (w.if-bit-eq6.is, w.if-msb.is, w.out-is, w.k-is) (w.part6-k.ensures.value.1)
+        | inr w ↦
+            elim w.after-if-bit-eq4.branch [
+              | inl v ↦
+                  rw (v.if-bit-eq4.is, v.if-msb-then-bit-eq4.is, w.out-is, v.out-is, w.k-is, v.k-is)
+                    (v.part4-k.ensures.value.1)
+              | inr v ↦
+                  elim v.after-if-bit-eq5.branch [
+                    | inl u ↦
+                        rw (u.if-bit-eq5.is, u.if-msb-then-bit-eq5.is, w.out-is, v.out-is, u.out-is, w.k-is, v.k-is, u.k-is)
+                          (u.part5-k.ensures.value.1)
+                    | inr u ↦
+                        rw (w.out-is, v.out-is, u.out-is, w.k-is, v.k-is, u.k-is) (sym (append-nil known.args.out.old))
+                  ]
+            ]
+      ] in
+    ( kb, known.enc-e.ensures.value, known.dec-d.ensures.value, refl, grind (known.total.is)
+    , bl, none, ob )
 
 pub impl-Encoding-part-bytes-init {𝓁} : impl-Encoding-part-bytes-init-goal {𝓁}
 impl-Encoding-part-bytes-init known =
@@ -391,10 +442,10 @@ impl-Encoding-part-bytes-preserved known =
     let S = known.args.self.now in
     let e = known.enc-e.result in
     let y = known.yblock-y.result in
-    let sh : known.if-msb.sh ≡ shift S.msb e i =
-      elim known.if-msb.branch [
-        | inl w ↦ grind (w.if-msb.is, w.sh-is, w.sh.is)
-        | inr w ↦ grind (w.if-msb.is, w.sh-is)
+    let sh : known.if-msb-2.sh ≡ shift S.msb e i =
+      elim known.if-msb-2.branch [
+        | inl w ↦ grind (w.if-msb-2.is, w.sh-is, w.sh.is)
+        | inr w ↦ grind (w.if-msb-2.is, w.sh-is)
       ] in
     let F : ℕ → ℕ = λ i2. y / 2 ^ (8 * shift S.msb e i2) % 256 in
     ( inv.0, omega (known.bytes-test.is, known.i.is), inv.2, inv.3, inv.4, inv.5, inv.6, inv.7, inv.8, inv.9, inv.10
