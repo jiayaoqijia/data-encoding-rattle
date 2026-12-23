@@ -49,7 +49,8 @@
 > **Only tested, not proved:** that the symbols of the sixteen constants are those of the RFCs, and that the port
 > gives the same results as the Rust crate, in 307,968 cases. **Neither proved nor tested:** the messages of the
 > errors, and that the time of a call doesn't depend on the data.
-> **Limits:** it is 2.6 to 14 times slower than the Rust crate. **Missing:** the MIME encodings and all others that
+> **Limits:** hexadecimal, base 32 and base 64 are 1.2 to 2.7 times slower than in the Rust crate, and other
+> encodings take slower general loops. **Missing:** the MIME encodings and all others that
 > ignore characters or wrap lines, `Specification`, and `decode_mut`. The [whole list](#what-is-missing) is below.
 
 `data-encoding` writes bytes as text with symbols of 1 to 6 bits: hexadecimal, the base 32 and base 64 of RFC 4648
@@ -80,7 +81,7 @@ assert!(error.position == 6); // non-zero trailing bits
 | The sixteen constants have the symbols of their RFCs | **Tested** against the crate |
 | It gives the same results as the Rust crate, in 307,968 cases | **Tested** |
 | The messages of the errors, and the time of a call | Neither proved nor tested |
-| It is 2.6 to 14 times slower than the Rust crate | **Measured**, on one machine |
+| Hexadecimal, base 32 and base 64 are 1.2 to 2.7 times slower than in the Rust crate | **Measured**, on one machine |
 
 ## Features
 
@@ -246,7 +247,7 @@ Lines, without comments and blank ones:
 
 | Code | Contracts | Definition, and laws for callers with their proofs | Proofs of the code |
 |--:|--:|--:|--:|
-| 360 | 89 | 803 | 821 |
+| 533 | 124 | 803 | 1,423 |
 
 The writing half was quick: each loop follows a block or a symbol, and the definition builds the text in the same
 steps. Reading took most of the proofs. The definition reads a padded text block by block, as the crate does, so that
@@ -255,15 +256,23 @@ trip came last and went fast: a block is one number with two sets of digits, in 
 lemmas about digits did most of it, and the counts of symbols and blocks were proved once for each of the six
 widths.
 
+The loops of one width came later, for speed, and added 173 lines of code and 602 of proofs: seven loops for whole
+blocks, of hexadecimal, base 32 and base 64, written with constants, and for each one lemma that the definition at
+that width is those constants, `chars6-step`, `pad6-step` and the like, in
+[`data_encoding/proofs/Wide.antt`](data_encoding/proofs/Wide.antt).
+
 ## Design
 
 **Writing.** `write` reads each block of bytes as one number of at most 40 bits, and takes its symbols with `>>` and
 `%`, from the high or the low end. A short last block gives only the symbols its bytes need, and padding follows if
-the encoding has it.
+the encoding has it. For hexadecimal, base 32 and base 64 with the most significant bits first, `write4`, `write5`
+and `write6` write the whole blocks first, with the width a constant, and `write` goes on from there.
 
 **Reading.** `decode` checks the length first. Without padding, it reads the text as one part: the first character
 that isn't a symbol, the bits of the last symbol past the last byte, and then the bytes of each block. With padding, it
-does that for each block, after it takes off the padding at the block's end.
+does that for each block, after it takes off the padding at the block's end. For the same three widths, `part4`,
+`part5` and `part6` read the whole blocks of a part, and `read5` and `read6` read padded base 32 and base 64 block by
+block for as long as every character is a symbol, before the general loop takes over at the first block that isn't.
 
 ```mermaid
 flowchart LR
@@ -351,7 +360,7 @@ of all 256 bytes, `encode_len` and `decode_len` for lengths 0 to 199, and 3,000 
 character put in, and of random bytes. Every kind of error comes up. The [quickstart](#quickstart) has the commands.
 
 <details>
-<summary><b>Twelve planted bugs, and the build refused each of them</b></summary>
+<summary><b>Twenty-five planted bugs, and the build refused each of them</b></summary>
 
 A contract can be proved and still say too little. As a check on that, these bugs were planted one at a time:
 
@@ -373,41 +382,59 @@ build refused only because a proof no longer fit the code aren't counted, and ne
 the trailing bits only when a part has more than one character, which no part of one character can tell apart, since
 one symbol of 1 to 6 bits never makes a byte.
 
+Thirteen more went into the loops of one width, and were refused in the same way:
+
+| Bug | What refused it |
+|:--|:--|
+| `write6` counts blocks of two bytes | The count of its whole blocks, at a text of 2 bytes |
+| `write6`, `write5` and `write4` skip every other block | The bound of the loop, at one block |
+| `read6` counts the block it stopped at | The goal of `read6` |
+| `read5` says no block was read | The goal of `read5` |
+| `part6` and `part5` skip every other block | The bound of the loop, at one block |
+| `part4` swaps the two digits, `part5` the first two | The number of the block, at a value of 16 and of `2 ^ 35` |
+| `write`, `part` and `decode` call `write4`, `part6` and `read5` for either bit order | Their `requires` |
+
+A harmless change was accepted: `b + a * 16` for `a * 16 + b` in `part4`. Seven other bugs, and three harmless
+changes (`a > 63` for `a >= 64` in `read6`, the byte taken modulo 256 in `write4`, and the bytes of `write5` added in
+another order), were refused only because a proof no longer fit the code: the answers of these loops name each step
+and each term, so a change in a shift or a name stops them before a goal is checked.
+
 </details>
 
 ## Benchmarks
 
 One call, and the lower the better. `Rust` is `data-encoding` 2.11.1, compiled by rustc 1.97 with LTO. Rattle always
-assumes a processor with AVX2, and the last column lets rustc assume it too. Each figure is the best of three runs,
+assumes a processor with AVX2, and the last column lets rustc assume it too. Each figure is the best of five runs,
 each the best of nine.
 
 | Call | Length | This crate | Rust | Rust with AVX2 |
 |:--|:--|--:|--:|--:|
-| `HEXLOWER.encode` | 16 bytes | 245 ns | 55 ns | 61 ns |
-| `HEXLOWER.decode` | 16 bytes | 280 ns | 69 ns | 98 ns |
-| `HEXLOWER.encode` | 1000 bytes | 10.9 µs | 1.02 µs | 1.47 µs |
-| `HEXLOWER.decode` | 1000 bytes | 13.8 µs | 1.57 µs | 2.84 µs |
-| `HEXLOWER.encode` | 64 KiB | 696 µs | 64.3 µs | 89 µs |
-| `HEXLOWER.decode` | 64 KiB | 897 µs | 99.6 µs | 192 µs |
-| `BASE32.encode` | 16 bytes | 197 ns | 76 ns | 157 ns |
-| `BASE32.decode` | 16 bytes | 334 ns | 90 ns | 188 ns |
-| `BASE32.encode` | 1000 bytes | 6.94 µs | 961 ns | 1.78 µs |
-| `BASE32.decode` | 1000 bytes | 14.4 µs | 1.36 µs | 2.38 µs |
-| `BASE32.encode` | 64 KiB | 435 µs | 59.4 µs | 59.6 µs |
-| `BASE32.decode` | 64 KiB | 942 µs | 85.1 µs | 90.3 µs |
-| `BASE64.encode` | 16 bytes | 192 ns | 69 ns | 80 ns |
-| `BASE64.decode` | 16 bytes | 417 ns | 81 ns | 152 ns |
-| `BASE64.encode` | 1000 bytes | 7.08 µs | 758 ns | 764 ns |
-| `BASE64.decode` | 1000 bytes | 20 µs | 1.46 µs | 1.34 µs |
-| `BASE64.encode` | 64 KiB | 433 µs | 46.3 µs | 46.2 µs |
-| `BASE64.decode` | 64 KiB | 1.29 ms | 91.5 µs | 83.4 µs |
+| `HEXLOWER.encode` | 16 bytes | 117 ns | 55 ns | 59 ns |
+| `HEXLOWER.decode` | 16 bytes | 98 ns | 70 ns | 73 ns |
+| `HEXLOWER.encode` | 1000 bytes | 1.83 µs | 1.02 µs | 1.02 µs |
+| `HEXLOWER.decode` | 1000 bytes | 2.22 µs | 1.57 µs | 1.58 µs |
+| `HEXLOWER.encode` | 64 KiB | 117 µs | 64.2 µs | 64.1 µs |
+| `HEXLOWER.decode` | 64 KiB | 140 µs | 99.4 µs | 99.6 µs |
+| `BASE32.encode` | 16 bytes | 132 ns | 75 ns | 78 ns |
+| `BASE32.decode` | 16 bytes | 127 ns | 91 ns | 97 ns |
+| `BASE32.encode` | 1000 bytes | 2.28 µs | 959 ns | 963 ns |
+| `BASE32.decode` | 1000 bytes | 2.22 µs | 1.35 µs | 1.43 µs |
+| `BASE32.encode` | 64 KiB | 137 µs | 59.2 µs | 59.1 µs |
+| `BASE32.decode` | 64 KiB | 143 µs | 84.9 µs | 89.7 µs |
+| `BASE64.encode` | 16 bytes | 120 ns | 68 ns | 75 ns |
+| `BASE64.decode` | 16 bytes | 113 ns | 80 ns | 81 ns |
+| `BASE64.encode` | 1000 bytes | 2.03 µs | 757 ns | 762 ns |
+| `BASE64.decode` | 1000 bytes | 1.73 µs | 1.46 µs | 1.34 µs |
+| `BASE64.encode` | 64 KiB | 119 µs | 46.3 µs | 46.2 µs |
+| `BASE64.decode` | 64 KiB | 107 µs | 91.3 µs | 83.3 µs |
 
-Where this port is slower: everywhere. It is 2.6 to 14 times slower than Rust, and 1.3 to 15.5 times slower than Rust
-with AVX2. The worst is decoding of base 64, at 14 times. The code is written for every width at once, with a loop
-for the symbols of a block, a loop for its bytes and a check of the room at each push, where the crate has code for
-each width. Decoding also reads the text twice, once for the first character that isn't a symbol and once for the
-bytes. The machine was shared with other work while it ran, which is why some figures of Rust with AVX2 are slower
-than without.
+Where this port is slower: everywhere. It is 1.2 to 2.7 times slower than Rust, and about as much against Rust with
+AVX2. The worst is encoding base 64, at 2.7 times, and base 32, at 2.4. For hexadecimal, base 32 and base 64 with the
+most significant bits first, whole blocks go through a loop of their own, where the width is a constant: three bytes
+read as one number and four symbols of it, for base 64. Each loop has one lemma that says what the definition is at
+that width, and the generic loop does the last block and every other encoding. What is left is mostly the check of
+the room at each push, and decoding without padding still reads the text twice, once for the first character that
+isn't a symbol and once for the bytes.
 
 ## FAQ
 

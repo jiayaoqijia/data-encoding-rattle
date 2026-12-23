@@ -11,8 +11,10 @@ from RattleGenerated.Prelude use
     ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
 from Rattle.data_encoding.crate.given use
     pow2-given, impl-Encoding-new-given, impl-Encoding-translate-given, impl-Encoding-is_canonical-given,
-    impl-Encoding-xblock-given, impl-Encoding-write-given, impl-Encoding-first_bad-given,
-    impl-Encoding-yblock-given, impl-Encoding-part-given, impl-Encoding-pads-given, impl-Encoding-decode-given
+    impl-Encoding-xblock-given, impl-Encoding-write-given, impl-Encoding-write6-given, impl-Encoding-first_bad-given,
+    impl-Encoding-yblock-given, impl-Encoding-part-given, impl-Encoding-pads-given, impl-Encoding-decode-given,
+    impl-Encoding-read6-given, impl-Encoding-write4-given, impl-Encoding-part6-given, impl-Encoding-part4-given,
+    impl-Encoding-write5-given, impl-Encoding-part5-given, impl-Encoding-read5-given
 from Rattle.data_encoding.specs use
     bytes, canonical_from, chars, enc, dec, first_bad, gen, horner, pad_blocks, pads, pick, shift, at, vat, table,
     translated, xblock, nsym, nblocks, symbol, yblock, nbytes, ndblocks
@@ -55,6 +57,30 @@ impl-Encoding-xblock = record {
     (now.i ≤ now.e) × (now.e ≡ enc now.self.now.bit) × (now.n ≡ length now.input.now) × (now.x < 256 ^ now.i)
     × (now.x ≡ horner 256 (λ i. at now.input.now (now.e * now.k + pick now.self.now.msb now.e i)) now.i);
   digits-measure = λ now. now.e - now.i;
+}
+
+abbrev pub impl-Encoding-write6 {𝓁} : impl-Encoding-write6-given {𝓁, _}
+impl-Encoding-write6 = record {
+  whole = λ now.
+    (now.k ≤ now.full) × (now.full ≡ length now.input.now / 3) × (now.self.now.bit ≡ 6) × (now.self.now.msb ≡ true)
+    × (now.out.old ≡ now.args.out.old ++ chars now.self.now.symbols 6 true now.input.now now.k);
+  whole-measure = λ now. now.full - now.k;
+}
+
+abbrev pub impl-Encoding-write4 {𝓁} : impl-Encoding-write4-given {𝓁, _}
+impl-Encoding-write4 = record {
+  whole = λ now.
+    (now.k ≤ now.full) × (now.full ≡ length now.input.now) × (now.self.now.bit ≡ 4) × (now.self.now.msb ≡ true)
+    × (now.out.old ≡ now.args.out.old ++ chars now.self.now.symbols 4 true now.input.now now.k);
+  whole-measure = λ now. now.full - now.k;
+}
+
+abbrev pub impl-Encoding-write5 {𝓁} : impl-Encoding-write5-given {𝓁, _}
+impl-Encoding-write5 = record {
+  whole = λ now.
+    (now.k ≤ now.full) × (now.full ≡ length now.input.now / 5) × (now.self.now.bit ≡ 5) × (now.self.now.msb ≡ true)
+    × (now.out.old ≡ now.args.out.old ++ chars now.self.now.symbols 5 true now.input.now now.k);
+  whole-measure = λ now. now.full - now.k;
 }
 
 abbrev pub impl-Encoding-write {𝓁} : impl-Encoding-write-given {𝓁, _}
@@ -100,6 +126,33 @@ impl-Encoding-yblock = record {
   digits-measure = λ now. now.d - now.j;
 }
 
+abbrev pub impl-Encoding-part6 {𝓁} : impl-Encoding-part6-given {𝓁, _}
+impl-Encoding-part6 = record {
+  whole = λ now.
+    (now.k ≤ now.full) × (now.full ≡ now.n / 4) × (now.self.now.bit ≡ 6) × (now.self.now.msb ≡ true)
+    × (now.s + now.n ≤ length now.t.now)
+    × (now.out.old ≡ now.args.out.old ++ bytes 6 true now.self.now.values now.t.now now.s now.n now.k);
+  whole-measure = λ now. now.full - now.k;
+}
+
+abbrev pub impl-Encoding-part5 {𝓁} : impl-Encoding-part5-given {𝓁, _}
+impl-Encoding-part5 = record {
+  whole = λ now.
+    (now.k ≤ now.full) × (now.full ≡ now.n / 8) × (now.self.now.bit ≡ 5) × (now.self.now.msb ≡ true)
+    × (now.s + now.n ≤ length now.t.now)
+    × (now.out.old ≡ now.args.out.old ++ bytes 5 true now.self.now.values now.t.now now.s now.n now.k);
+  whole-measure = λ now. now.full - now.k;
+}
+
+abbrev pub impl-Encoding-part4 {𝓁} : impl-Encoding-part4-given {𝓁, _}
+impl-Encoding-part4 = record {
+  whole = λ now.
+    (now.k ≤ now.full) × (now.full ≡ now.n / 2) × (now.self.now.bit ≡ 4) × (now.self.now.msb ≡ true)
+    × (now.s + now.n ≤ length now.t.now)
+    × (now.out.old ≡ now.args.out.old ++ bytes 4 true now.self.now.values now.t.now now.s now.n now.k);
+  whole-measure = λ now. now.full - now.k;
+}
+
 abbrev pub impl-Encoding-part {𝓁} : impl-Encoding-part-given {𝓁, _}
 impl-Encoding-part = record {
   blocks = λ now.
@@ -124,6 +177,22 @@ impl-Encoding-pads = record {
   back = λ now.
     (now.m ≤ now.n) × (pads now.self.now.values now.t.now now.s now.n ≡ (now.n - now.m) + pads now.self.now.values now.t.now now.s now.m);
   back-measure = λ now. now.m;
+}
+
+abbrev pub impl-Encoding-read6 {𝓁} : impl-Encoding-read6-given {𝓁, _}
+impl-Encoding-read6 = record {
+  whole = λ now.
+    (now.k ≤ now.full) × (now.full ≡ length now.t.now / 4) × (now.self.now.bit ≡ 6) × (now.self.now.msb ≡ true)
+    × (pad_blocks 6 true now.self.now.ctb now.self.now.values now.t.now now.k ≡ Ok now.out.old);
+  whole-measure = λ now. now.full - now.k;
+}
+
+abbrev pub impl-Encoding-read5 {𝓁} : impl-Encoding-read5-given {𝓁, _}
+impl-Encoding-read5 = record {
+  whole = λ now.
+    (now.k ≤ now.full) × (now.full ≡ length now.t.now / 8) × (now.self.now.bit ≡ 5) × (now.self.now.msb ≡ true)
+    × (pad_blocks 5 true now.self.now.ctb now.self.now.values now.t.now now.k ≡ Ok now.out.old);
+  whole-measure = λ now. now.full - now.k;
 }
 
 abbrev pub impl-Encoding-decode {𝓁} : impl-Encoding-decode-given {𝓁, _}

@@ -268,6 +268,72 @@ impl Encoding {
         x
     }
 
+    /// Writes the whole blocks of base 64, with the most significant bits first, as `write` does, and says how many.
+    /// The width and the order are constants here, so each block is three loads, four shifts and four pushes.
+    fn write6(&self, input: &[u8], out: &mut Vec<u8>) -> usize
+        requires { (self.now.bit ≡ 6) × (self.now.msb ≡ true) }
+        ensures {
+            (result ≡ length input.now / 3) × (out.new ≡ out.old ++ specs.chars self.now.symbols 6 true input.now result)
+        }
+    {
+        let full = input.len() / 3;
+        let mut k: usize = 0;
+        'whole: while k < full {
+            let i = 3 * k;
+            let x = (input[i] as u64) * 65536 + (input[i + 1] as u64) * 256 + input[i + 2] as u64;
+            out.push(self.symbols[((x >> 18) % 64) as usize]);
+            out.push(self.symbols[((x >> 12) % 64) as usize]);
+            out.push(self.symbols[((x >> 6) % 64) as usize]);
+            out.push(self.symbols[(x % 64) as usize]);
+            k += 1;
+        }
+        k
+    }
+
+    /// Writes hexadecimal with the most significant bits first, as `write` does: two symbols for each byte.
+    fn write4(&self, input: &[u8], out: &mut Vec<u8>) -> usize
+        requires { (self.now.bit ≡ 4) × (self.now.msb ≡ true) }
+        ensures {
+            (result ≡ length input.now) × (out.new ≡ out.old ++ specs.chars self.now.symbols 4 true input.now result)
+        }
+    {
+        let full = input.len();
+        let mut k: usize = 0;
+        'whole: while k < full {
+            let x = input[k] as u64;
+            out.push(self.symbols[((x >> 4) % 16) as usize]);
+            out.push(self.symbols[(x % 16) as usize]);
+            k += 1;
+        }
+        k
+    }
+
+    /// Writes the whole blocks of base 32 with the most significant bits first, as `write` does, and says how many.
+    fn write5(&self, input: &[u8], out: &mut Vec<u8>) -> usize
+        requires { (self.now.bit ≡ 5) × (self.now.msb ≡ true) }
+        ensures {
+            (result ≡ length input.now / 5) × (out.new ≡ out.old ++ specs.chars self.now.symbols 5 true input.now result)
+        }
+    {
+        let full = input.len() / 5;
+        let mut k: usize = 0;
+        'whole: while k < full {
+            let i = 5 * k;
+            let x = (input[i] as u64) * 4294967296 + (input[i + 1] as u64) * 16777216 + (input[i + 2] as u64) * 65536
+                + (input[i + 3] as u64) * 256 + input[i + 4] as u64;
+            out.push(self.symbols[((x >> 35) % 32) as usize]);
+            out.push(self.symbols[((x >> 30) % 32) as usize]);
+            out.push(self.symbols[((x >> 25) % 32) as usize]);
+            out.push(self.symbols[((x >> 20) % 32) as usize]);
+            out.push(self.symbols[((x >> 15) % 32) as usize]);
+            out.push(self.symbols[((x >> 10) % 32) as usize]);
+            out.push(self.symbols[((x >> 5) % 32) as usize]);
+            out.push(self.symbols[(x % 32) as usize]);
+            k += 1;
+        }
+        k
+    }
+
     /// Writes the text of `input` at the end of `out`.
     fn write(&self, input: &[u8], out: &mut Vec<u8>)
         requires { length input.now < 2 ^ 55 }
@@ -282,7 +348,15 @@ impl Encoding {
         let total = (8 * n + bit - 1) / bit;
         let blocks = (n + e - 1) / e;
         let base = pow2(bit);
-        let mut k: usize = 0;
+        let mut k: usize = if bit == 6 && self.msb {
+            self.write6(input, out)
+        } else if bit == 4 && self.msb {
+            self.write4(input, out)
+        } else if bit == 5 && self.msb {
+            self.write5(input, out)
+        } else {
+            0
+        };
         'blocks: while k < blocks {
             let x = self.xblock(input, k);
             let count = if total - d * k < d { total - d * k } else { d };
@@ -407,6 +481,86 @@ impl Encoding {
         y
     }
 
+    /// Reads the whole blocks of base 64 of the `n` characters from `s`, all symbols, with the most significant bits
+    /// first, as `part` does, and says how many.
+    fn part6(&self, t: &[u8], s: usize, n: usize, out: &mut Vec<u8>) -> usize
+        requires {
+            (self.now.bit ≡ 6) × (self.now.msb ≡ true) × (s + n ≤ length t.now)
+            × (specs.first_bad 6 self.now.values t.now s n ≡ None)
+        }
+        ensures { (result ≡ n / 4) × (out.new ≡ out.old ++ specs.bytes 6 true self.now.values t.now s n result) }
+    {
+        let full = n / 4;
+        let mut k: usize = 0;
+        'whole: while k < full {
+            let i = s + 4 * k;
+            let a = self.values[t[i] as usize] as u64;
+            let b = self.values[t[i + 1] as usize] as u64;
+            let c = self.values[t[i + 2] as usize] as u64;
+            let d = self.values[t[i + 3] as usize] as u64;
+            let y = a * 262144 + b * 4096 + c * 64 + d;
+            out.push(((y >> 16) % 256) as u8);
+            out.push(((y >> 8) % 256) as u8);
+            out.push((y % 256) as u8);
+            k += 1;
+        }
+        k
+    }
+
+    /// Reads the whole pairs of hexadecimal of the `n` characters from `s`, all symbols, with the most significant
+    /// bits first, as `part` does, and says how many.
+    fn part4(&self, t: &[u8], s: usize, n: usize, out: &mut Vec<u8>) -> usize
+        requires {
+            (self.now.bit ≡ 4) × (self.now.msb ≡ true) × (s + n ≤ length t.now)
+            × (specs.first_bad 4 self.now.values t.now s n ≡ None)
+        }
+        ensures { (result ≡ n / 2) × (out.new ≡ out.old ++ specs.bytes 4 true self.now.values t.now s n result) }
+    {
+        let full = n / 2;
+        let mut k: usize = 0;
+        'whole: while k < full {
+            let i = s + 2 * k;
+            let a = self.values[t[i] as usize] as u64;
+            let b = self.values[t[i + 1] as usize] as u64;
+            let y = a * 16 + b;
+            out.push((y % 256) as u8);
+            k += 1;
+        }
+        k
+    }
+
+    /// Reads the whole blocks of base 32 of the `n` characters from `s`, all symbols, with the most significant bits
+    /// first, as `part` does, and says how many.
+    fn part5(&self, t: &[u8], s: usize, n: usize, out: &mut Vec<u8>) -> usize
+        requires {
+            (self.now.bit ≡ 5) × (self.now.msb ≡ true) × (s + n ≤ length t.now)
+            × (specs.first_bad 5 self.now.values t.now s n ≡ None)
+        }
+        ensures { (result ≡ n / 8) × (out.new ≡ out.old ++ specs.bytes 5 true self.now.values t.now s n result) }
+    {
+        let full = n / 8;
+        let mut k: usize = 0;
+        'whole: while k < full {
+            let i = s + 8 * k;
+            let a = self.values[t[i] as usize] as u64;
+            let b = self.values[t[i + 1] as usize] as u64;
+            let c = self.values[t[i + 2] as usize] as u64;
+            let d = self.values[t[i + 3] as usize] as u64;
+            let e = self.values[t[i + 4] as usize] as u64;
+            let f = self.values[t[i + 5] as usize] as u64;
+            let g = self.values[t[i + 6] as usize] as u64;
+            let h = self.values[t[i + 7] as usize] as u64;
+            let y = a * 34359738368 + b * 1073741824 + c * 33554432 + d * 1048576 + e * 32768 + f * 1024 + g * 32 + h;
+            out.push(((y >> 32) % 256) as u8);
+            out.push(((y >> 24) % 256) as u8);
+            out.push(((y >> 16) % 256) as u8);
+            out.push(((y >> 8) % 256) as u8);
+            out.push((y % 256) as u8);
+            k += 1;
+        }
+        k
+    }
+
     /// Reads the `n` characters from `s`, without padding, at the end of `out`.
     fn part(&self, t: &[u8], s: usize, n: usize, out: &mut Vec<u8>) -> Result<(), DecodeError>
         requires { (s + n ≤ length t.now) × (length t.now < 2 ^ 55) × (self.now.bit * n % 8 < self.now.bit) }
@@ -428,7 +582,15 @@ impl Encoding {
         let d = dec(bit);
         let total = bit * n / 8;
         let blocks = (n + d - 1) / d;
-        let mut k: usize = 0;
+        let mut k: usize = if self.bit == 6 && self.msb {
+            self.part6(t, s, n, out)
+        } else if self.bit == 4 && self.msb {
+            self.part4(t, s, n, out)
+        } else if self.bit == 5 && self.msb {
+            self.part5(t, s, n, out)
+        } else {
+            0
+        };
         'blocks: while k < blocks {
             let y = self.yblock(t, s, n, k);
             let count = if total - e * k < e { total - e * k } else { e };
@@ -453,6 +615,69 @@ impl Encoding {
             m -= 1;
         }
         n - m
+    }
+
+    /// Reads the whole blocks of padded base 64, with the most significant bits first, from the start of `t` while
+    /// their characters are symbols, as `decode` does, and says how many. Each block is four loads, three shifts and
+    /// three pushes.
+    fn read6(&self, t: &[u8], out: &mut Vec<u8>) -> usize
+        requires { (self.now.bit ≡ 6) × (self.now.msb ≡ true) × (out.old ≡ []) }
+        ensures {
+            (result ≤ length t.now / 4) × (specs.pad_blocks 6 true self.now.ctb self.now.values t.now result ≡ Ok out.new)
+        }
+    {
+        let full = t.len() / 4;
+        let mut k: usize = 0;
+        'whole: while k < full {
+            let i = 4 * k;
+            let a = self.values[t[i] as usize] as u64;
+            let b = self.values[t[i + 1] as usize] as u64;
+            let c = self.values[t[i + 2] as usize] as u64;
+            let d = self.values[t[i + 3] as usize] as u64;
+            if a >= 64 || b >= 64 || c >= 64 || d >= 64 {
+                return k;
+            }
+            let y = a * 262144 + b * 4096 + c * 64 + d;
+            out.push(((y >> 16) % 256) as u8);
+            out.push(((y >> 8) % 256) as u8);
+            out.push((y % 256) as u8);
+            k += 1;
+        }
+        k
+    }
+
+    /// Reads the whole blocks of padded base 32, with the most significant bits first, from the start of `t` while
+    /// their characters are symbols, as `decode` does, and says how many.
+    fn read5(&self, t: &[u8], out: &mut Vec<u8>) -> usize
+        requires { (self.now.bit ≡ 5) × (self.now.msb ≡ true) × (out.old ≡ []) }
+        ensures {
+            (result ≤ length t.now / 8) × (specs.pad_blocks 5 true self.now.ctb self.now.values t.now result ≡ Ok out.new)
+        }
+    {
+        let full = t.len() / 8;
+        let mut k: usize = 0;
+        'whole: while k < full {
+            let i = 8 * k;
+            let a = self.values[t[i] as usize] as u64;
+            let b = self.values[t[i + 1] as usize] as u64;
+            let c = self.values[t[i + 2] as usize] as u64;
+            let d = self.values[t[i + 3] as usize] as u64;
+            let e = self.values[t[i + 4] as usize] as u64;
+            let f = self.values[t[i + 5] as usize] as u64;
+            let g = self.values[t[i + 6] as usize] as u64;
+            let h = self.values[t[i + 7] as usize] as u64;
+            if a >= 32 || b >= 32 || c >= 32 || d >= 32 || e >= 32 || f >= 32 || g >= 32 || h >= 32 {
+                return k;
+            }
+            let y = a * 34359738368 + b * 1073741824 + c * 33554432 + d * 1048576 + e * 32768 + f * 1024 + g * 32 + h;
+            out.push(((y >> 32) % 256) as u8);
+            out.push(((y >> 24) % 256) as u8);
+            out.push(((y >> 16) % 256) as u8);
+            out.push(((y >> 8) % 256) as u8);
+            out.push((y % 256) as u8);
+            k += 1;
+        }
+        k
     }
 
     /// The bytes of `input`, or where it goes wrong first.
@@ -481,7 +706,13 @@ impl Encoding {
         let bit = self.bit;
         let d = dec(bit);
         let blocks = input.len() / d;
-        let mut k: usize = 0;
+        let mut k: usize = if bit == 6 && self.msb {
+            self.read6(input, &mut out)
+        } else if bit == 5 && self.msb {
+            self.read5(input, &mut out)
+        } else {
+            0
+        };
         'blocks: while k < blocks {
             let s = d * k;
             let size = if self.first_bad(input, s, d).is_none() {
